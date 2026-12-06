@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "649634152042",
+    "project_id": "rozmowy-android",
+    "storage_bucket": "rozmowy-android.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:649634152042:android:f91a8f2333e96157f1d413",
+        "android_client_info": {
+          "package_name": "pl.rozmowy.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAJmcoxXKvpZ2Nv6bJwVIdt63qtN5NduKY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

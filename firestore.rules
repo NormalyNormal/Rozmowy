@@ -1,0 +1,414 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function anonymousAuth() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+    function sessionPath() { return /databases/$(database)/documents/deviceSessions/$(request.auth.uid); }
+    function hasDesktopSession() {
+      return anonymousAuth() && exists(sessionPath())
+        && get(sessionPath()).data.revoked == false
+        && get(sessionPath()).data.expiresAt > request.time;
+    }
+    function signedIn() { return request.auth != null && (!anonymousAuth() || hasDesktopSession()); }
+    function userUid() {
+      return anonymousAuth() ? get(sessionPath()).data.accountUid : request.auth.uid;
+    }
+    // Rozmowy Kids
+    function userDoc(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function isKid(uid) { return exists(userDoc(uid)) && get(userDoc(uid)).data.get('kid', false) == true; }
+    // Dziecko może rozmawiać tylko z osobami, które rodzic dopisał do jego kontaktów.
+    function kidAllows(kid, other) {
+      return !isKid(kid) || exists(/databases/$(database)/documents/users/$(kid)/contacts/$(other));
+    }
+    function kidPairOk(a, b) { return kidAllows(a, b) && kidAllows(b, a); }
+    // Kontrola rodzicielska: kidSettings/{kid} ustawia rodzic. Konta dorosłych nie są ograniczone.
+    function kidSettingsPath(uid) { return /databases/$(database)/documents/kidSettings/$(uid); }
+    function kidFlag(uid, key, dflt) {
+      return !isKid(uid) || (exists(kidSettingsPath(uid)) ? get(kidSettingsPath(uid)).data.get(key, dflt) == true : dflt);
+    }
+    function kidLocationOk(uid, viewers) {
+      return !isKid(uid) || (exists(kidSettingsPath(uid))
+        && get(kidSettingsPath(uid)).data.get('location', 'parent') != 'off'
+        && (get(kidSettingsPath(uid)).data.get('location', 'parent') == 'friends'
+          || viewers.hasOnly([get(/databases/$(database)/documents/kidLinks/$(uid)).data.parentUid])));
+    }
+    function approvedParentOf(kid) {
+      let path = /databases/$(database)/documents/kidLinks/$(kid);
+      return existsAfter(path) && getAfter(path).data.status == 'approved' && getAfter(path).data.parentUid == request.auth.uid;
+    }
+    function approvedKidRequest(kid, target) {
+      let path = /databases/$(database)/documents/kidRequests/$(kid + '_' + target);
+      return existsAfter(path) && getAfter(path).data.status == 'approved' && getAfter(path).data.parentUid == request.auth.uid;
+    }
+    function isCallParticipant() {
+      return signedIn() && (userUid() == resource.data.callerUid || userUid() == resource.data.calleeUid);
+    }
+
+    match /pairRequests/{requestId} {
+      allow create: if request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.resource.data.keys().hasOnly(['desktopUid', 'deviceName', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.desktopUid == request.auth.uid
+        && request.resource.data.deviceName is string
+        && request.resource.data.deviceName.size() >= 1
+        && request.resource.data.deviceName.size() <= 60
+        && request.resource.data.status == 'pending'
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(5, 'm');
+      allow get: if (request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'
+          && resource.data.desktopUid == request.auth.uid)
+        || (signedIn() && !anonymousAuth());
+      allow list: if false;
+      allow update: if signedIn() && !anonymousAuth()
+        && resource.data.status == 'pending'
+        && resource.data.expiresAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'accountUid', 'accountName', 'approvedAt'])
+        && request.resource.data.status == 'approved'
+        && request.resource.data.accountUid == request.auth.uid
+        && request.resource.data.accountName is string
+        && request.resource.data.accountName.size() <= 100;
+      allow delete: if false;
+    }
+
+    match /deviceSessions/{desktopUid} {
+      allow get: if (request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'
+          && request.auth.uid == desktopUid)
+        || (signedIn() && !anonymousAuth() && resource.data.accountUid == request.auth.uid);
+      allow list: if signedIn() && !anonymousAuth() && resource.data.accountUid == request.auth.uid;
+      allow create: if signedIn() && !anonymousAuth()
+        && kidFlag(request.auth.uid, 'desktop', false)
+        && request.resource.data.keys().hasOnly(['accountUid', 'desktopUid', 'pairRequestId', 'deviceName', 'accountName', 'createdAt', 'expiresAt', 'revoked'])
+        && request.resource.data.accountUid == request.auth.uid
+        && request.resource.data.desktopUid == desktopUid
+        && request.resource.data.pairRequestId is string
+        && get(/databases/$(database)/documents/pairRequests/$(request.resource.data.pairRequestId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/pairRequests/$(request.resource.data.pairRequestId)).data.desktopUid == desktopUid
+        && get(/databases/$(database)/documents/pairRequests/$(request.resource.data.pairRequestId)).data.accountUid == request.auth.uid
+        && request.resource.data.deviceName is string
+        && request.resource.data.accountName is string
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
+        && request.resource.data.revoked == false;
+      allow update: if (signedIn() && !anonymousAuth() && resource.data.accountUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'revokedAt'])
+          && request.resource.data.revoked == true)
+        || (signedIn() && anonymousAuth() && request.auth.uid == desktopUid
+          && resource.data.desktopUid == desktopUid
+          && resource.data.accountUid == userUid()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'revokedAt'])
+          && request.resource.data.revoked == true);
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      function validProfile() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['displayName', 'phoneNumber', 'createdAt', 'termsVersion', 'termsAcceptedAt', 'kid'])
+          && d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 32
+          && d.phoneNumber is string && d.phoneNumber.size() <= 16
+          && (d.phoneNumber.size() >= 8 || (d.get('kid', false) == true && d.phoneNumber.size() == 0))
+          && d.get('kid', false) is bool;
+      }
+      allow get, list: if signedIn();
+      allow create: if signedIn() && userUid() == userId && validProfile();
+      // Konto dziecka nie może samo przestać być kontem dziecka.
+      allow update: if signedIn() && userUid() == userId && validProfile()
+        && request.resource.data.get('kid', false) == resource.data.get('kid', false);
+      allow delete: if false;
+
+      match /contacts/{contactUid} {
+        allow get, list: if signedIn() && (userUid() == userId || (!anonymousAuth() && approvedParentOf(userId)));
+        allow create: if signedIn() && request.resource.data.keys().hasOnly(['createdAt']) && (
+          (userUid() == userId && !isKid(userId))
+          || (!anonymousAuth() && approvedParentOf(userId))
+          || (!anonymousAuth() && approvedKidRequest(contactUid, userId))
+        );
+        allow delete: if signedIn() && (userUid() == userId || (!anonymousAuth() && approvedParentOf(userId)));
+        allow update: if false;
+      }
+    }
+
+    // Prośba dziecka o połączenie konta z rodzicem.
+    match /kidLinks/{kidUid} {
+      allow get: if signedIn() && (userUid() == kidUid || resource.data.parentUid == userUid());
+      allow list: if signedIn() && resource.data.parentUid == userUid();
+      allow create: if signedIn() && !anonymousAuth() && request.auth.uid == kidUid && isKid(kidUid)
+        && request.resource.data.keys().hasOnly(['kidUid', 'kidName', 'parentUid', 'parentName', 'status', 'createdAt'])
+        && request.resource.data.kidUid == kidUid
+        && request.resource.data.parentUid is string
+        && request.resource.data.parentUid != kidUid
+        && exists(userDoc(request.resource.data.parentUid))
+        && !isKid(request.resource.data.parentUid)
+        && request.resource.data.kidName is string && request.resource.data.kidName.size() <= 32
+        && request.resource.data.parentName is string && request.resource.data.parentName.size() <= 32
+        && request.resource.data.status == 'pending';
+      allow update: if signedIn() && !anonymousAuth() && request.auth.uid == resource.data.parentUid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedAt'])
+        && request.resource.data.status == 'approved';
+      allow delete: if signedIn() && !anonymousAuth()
+        && (request.auth.uid == resource.data.parentUid || (request.auth.uid == kidUid && resource.data.status == 'pending'));
+    }
+
+    // Kontrola rodzicielska – zmienia ją tylko zatwierdzony rodzic.
+    match /kidSettings/{kidUid} {
+      allow get: if signedIn() && (userUid() == kidUid
+        || get(/databases/$(database)/documents/kidLinks/$(kidUid)).data.parentUid == userUid());
+      allow create, update: if signedIn() && !anonymousAuth() && approvedParentOf(kidUid)
+        && request.resource.data.keys().hasOnly(['calls', 'groups', 'stories', 'desktop', 'location', 'updatedAt'])
+        && request.resource.data.calls is bool
+        && request.resource.data.groups is bool
+        && request.resource.data.stories is bool
+        && request.resource.data.desktop is bool
+        && request.resource.data.location in ['off', 'parent', 'friends'];
+      allow delete: if false;
+    }
+
+    // Prośba dziecka o dodanie znajomego; decyduje rodzic.
+    match /kidRequests/{requestId} {
+      function kidLink() { return get(/databases/$(database)/documents/kidLinks/$(request.auth.uid)).data; }
+      allow get, list: if signedIn() && (resource.data.kidUid == userUid() || resource.data.parentUid == userUid());
+      allow create: if signedIn() && !anonymousAuth() && isKid(request.auth.uid)
+        && request.resource.data.keys().hasOnly(['kidUid', 'kidName', 'parentUid', 'targetUid', 'targetName', 'status', 'createdAt'])
+        && request.resource.data.kidUid == request.auth.uid
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid != request.auth.uid
+        && requestId == request.auth.uid + '_' + request.resource.data.targetUid
+        && kidLink().status == 'approved'
+        && request.resource.data.parentUid == kidLink().parentUid
+        && request.resource.data.kidName is string && request.resource.data.kidName.size() <= 32
+        && request.resource.data.targetName is string && request.resource.data.targetName.size() <= 32
+        && request.resource.data.status == 'pending';
+      allow update: if signedIn() && !anonymousAuth() && request.auth.uid == resource.data.parentUid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt'])
+        && request.resource.data.status in ['approved', 'rejected'];
+      allow delete: if signedIn() && !anonymousAuth()
+        && (request.auth.uid == resource.data.kidUid || request.auth.uid == resource.data.parentUid);
+    }
+
+    match /chats/{chatId} {
+      allow get, list: if signedIn() && userUid() in resource.data.members;
+      allow create: if signedIn() && request.resource.data.members is list
+        && request.resource.data.members.size() >= 2
+        && request.resource.data.members.size() <= 100
+        && userUid() in request.resource.data.members
+        && (
+          (request.resource.data.members.size() == 2
+            && request.resource.data.keys().hasOnly(['members', 'updatedAt'])
+            && kidPairOk(request.resource.data.members[0], request.resource.data.members[1]))
+          ||
+          (request.resource.data.type == 'group'
+            && request.resource.data.title is string
+            && request.resource.data.title.size() >= 1
+            && request.resource.data.title.size() <= 40
+            && request.resource.data.memberNames is map
+            && request.resource.data.createdBy == userUid()
+            && kidFlag(userUid(), 'groups', true)
+            && request.resource.data.keys().hasOnly(['type', 'title', 'members', 'memberNames', 'createdBy', 'createdAt', 'updatedAt']))
+        );
+      allow update: if signedIn() && userUid() in resource.data.members
+        && request.resource.data.members == resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if false;
+      match /messages/{messageId} {
+        function isChatMember() {
+          return signedIn() && userUid() in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+        }
+        allow get, list: if isChatMember();
+        allow create: if isChatMember()
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt', 'replyToText', 'replyToSender'])
+          && request.resource.data.senderId == userUid()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 200))
+          && (!('replyToSender' in request.resource.data) || (request.resource.data.replyToSender is string && request.resource.data.replyToSender.size() <= 32));
+        allow update: if isChatMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([userUid()])
+          && request.resource.data.get('reactions', {}).keys().hasOnly(get(/databases/$(database)/documents/chats/$(chatId)).data.members)
+          && request.resource.data.get('reactions', {}).get(userUid(), '') in ['👍', '❤️', '😂', '😮', ''];
+        allow delete: if false;
+      }
+    }
+
+    match /stories/{storyId} {
+      allow get, list: if signedIn() && resource.data.expiresAt > request.time;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == userUid()
+        && !isKid(userUid())
+        && request.resource.data.ownerName is string
+        && request.resource.data.ownerName.size() <= 32
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'text', 'createdAt', 'expiresAt']);
+      allow update, delete: if false;
+    }
+
+    match /servers/{serverId} {
+      function isServerMember() {
+        return signedIn() && userUid() in resource.data.members;
+      }
+      function isServerOwner() {
+        return signedIn() && userUid() == resource.data.ownerUid;
+      }
+      allow get, list: if isServerMember();
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == userUid()
+        && kidFlag(userUid(), 'groups', true)
+        && request.resource.data.members is list
+        && request.resource.data.members.size() >= 2
+        && request.resource.data.members.size() <= 100
+        && userUid() in request.resource.data.members
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 50
+        && request.resource.data.memberNames is map
+        && request.resource.data.keys().hasOnly(['name', 'ownerUid', 'members', 'memberNames', 'createdAt']);
+      allow update: if isServerOwner()
+        && request.resource.data.members == resource.data.members
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
+      allow delete: if false;
+
+      match /channels/{channelId} {
+        function isServerMember() {
+          return signedIn() && userUid() in get(/databases/$(database)/documents/servers/$(serverId)).data.members;
+        }
+        function isServerOwner() {
+          return signedIn() && userUid() == get(/databases/$(database)/documents/servers/$(serverId)).data.ownerUid;
+        }
+        allow get, list: if isServerMember();
+        allow create: if isServerOwner()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && request.resource.data.name.size() <= 32
+          && request.resource.data.createdBy == userUid()
+          && request.resource.data.keys().hasOnly(['name', 'createdBy', 'createdAt']);
+        allow update, delete: if false;
+
+        match /messages/{messageId} {
+          function isServerMember() {
+            return signedIn() && userUid() in get(/databases/$(database)/documents/servers/$(serverId)).data.members;
+          }
+          allow get, list: if isServerMember();
+          allow create: if isServerMember()
+            && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt', 'replyToText', 'replyToSender'])
+            && request.resource.data.senderId == userUid()
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 2000
+            && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 200))
+            && (!('replyToSender' in request.resource.data) || (request.resource.data.replyToSender is string && request.resource.data.replyToSender.size() <= 32));
+          allow update: if isServerMember()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([userUid()])
+            && request.resource.data.get('reactions', {}).keys().hasOnly(get(/databases/$(database)/documents/servers/$(serverId)).data.members)
+            && request.resource.data.get('reactions', {}).get(userUid(), '') in ['👍', '❤️', '😂', '😮', ''];
+          allow delete: if false;
+        }
+      }
+    }
+
+    // Lokalizacja: widzi ją tylko właściciel i osoby z listy viewers (wybrane kontakty).
+    match /locations/{ownerUid} {
+      allow get: if signedIn() && (userUid() == ownerUid || userUid() in resource.data.viewers);
+      allow list: if signedIn() && userUid() in resource.data.viewers;
+      allow create, update: if signedIn() && !anonymousAuth() && request.auth.uid == ownerUid
+        && request.resource.data.keys().hasOnly(['name', 'lat', 'lng', 'accuracy', 'battery', 'viewers', 'updatedAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 32
+        && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+        && request.resource.data.lng is number && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+        && request.resource.data.accuracy is number
+        && request.resource.data.battery is int
+        && request.resource.data.viewers is list && request.resource.data.viewers.size() <= 200
+        && kidLocationOk(ownerUid, request.resource.data.viewers)
+        && !(ownerUid in request.resource.data.viewers)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && !anonymousAuth() && request.auth.uid == ownerUid;
+    }
+
+    // Dodawanie przez zbliżenie: krótkotrwały wpis po potrząśnięciu telefonem.
+    match /bumps/{ownerUid} {
+      allow list: if signedIn() && !anonymousAuth();
+      allow get: if signedIn() && !anonymousAuth();
+      allow create, update: if signedIn() && !anonymousAuth() && request.auth.uid == ownerUid
+        && request.resource.data.keys().hasOnly(['token', 'near', 'name', 'at'])
+        && request.resource.data.token is string && request.resource.data.token.size() == 16
+        && request.resource.data.near is list && request.resource.data.near.size() <= 10
+        && request.resource.data.name is string && request.resource.data.name.size() <= 32
+        && request.resource.data.at is timestamp;
+      allow delete: if signedIn() && request.auth.uid == ownerUid;
+    }
+
+    // Rozmowy grupowe (mesh WebRTC); dokument ma id czatu grupowego.
+    match /groupCalls/{chatId} {
+      function chatMembers() { return get(/databases/$(database)/documents/chats/$(chatId)).data.members; }
+      allow get, list: if signedIn() && userUid() in resource.data.members;
+      allow create: if signedIn() && !anonymousAuth() && userUid() in chatMembers()
+        && kidFlag(userUid(), 'calls', true)
+        && request.resource.data.members == chatMembers()
+        && request.resource.data.startedBy == userUid()
+        && request.resource.data.participants.keys().hasOnly([userUid()]);
+      allow update: if signedIn() && !anonymousAuth() && userUid() in resource.data.members && kidFlag(userUid(), 'calls', true) && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'updatedAt'])
+            && request.resource.data.participants.diff(resource.data.participants).affectedKeys().hasOnly([userUid()]))
+          ||
+          (request.resource.data.members == chatMembers()
+            && request.resource.data.startedBy == userUid()
+            && request.resource.data.participants.keys().hasOnly([userUid()]))
+        );
+      allow delete: if false;
+
+      match /links/{linkId} {
+        function callMembers() { return get(/databases/$(database)/documents/groupCalls/$(chatId)).data.members; }
+        allow get, list: if signedIn() && userUid() in callMembers()
+          && (userUid() == resource.data.fromUid || userUid() == resource.data.toUid);
+        allow create: if signedIn() && !anonymousAuth() && userUid() in callMembers()
+          && request.resource.data.fromUid == userUid()
+          && request.resource.data.toUid in callMembers();
+        allow update: if signedIn() && userUid() == resource.data.toUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer']);
+        allow delete: if false;
+
+        match /{side}/{candidateId} {
+          function link() { return get(/databases/$(database)/documents/groupCalls/$(chatId)/links/$(linkId)).data; }
+          allow get, list, create: if signedIn() && side in ['fromCandidates', 'toCandidates']
+            && (userUid() == link().fromUid || userUid() == link().toUid);
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    match /calls/{callId} {
+      allow create: if signedIn()
+        && request.resource.data.callerUid == userUid()
+        && request.resource.data.calleeUid is string
+        && request.resource.data.calleeUid != userUid()
+        && request.resource.data.status == 'ringing'
+        && kidPairOk(userUid(), request.resource.data.calleeUid)
+        && kidFlag(userUid(), 'calls', true)
+        && kidFlag(request.resource.data.calleeUid, 'calls', true);
+      allow get, list: if isCallParticipant();
+      allow update: if isCallParticipant()
+        && request.resource.data.callerUid == resource.data.callerUid
+        && request.resource.data.calleeUid == resource.data.calleeUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['offer', 'answer', 'status', 'endedAt']);
+      allow delete: if false;
+      match /{candidateCollection}/{candidateId} {
+        function isParticipant() {
+          return signedIn() && (userUid() == get(/databases/$(database)/documents/calls/$(callId)).data.callerUid
+            || userUid() == get(/databases/$(database)/documents/calls/$(callId)).data.calleeUid);
+        }
+        allow get, list: if isParticipant() && candidateCollection in ['callerCandidates', 'calleeCandidates'];
+        allow create: if isParticipant() && candidateCollection in ['callerCandidates', 'calleeCandidates'];
+        allow update, delete: if false;
+      }
+    }
+  }
+}

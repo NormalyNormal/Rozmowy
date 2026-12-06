@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "Rozmowy — komunikator",
+  "short_name": "Rozmowy",
+  "description": "Prywatne i grupowe rozmowy na komputerze",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10130f",
+  "theme_color": "#10130f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,21 @@
+# Pliki lokalne i wyniki budowania
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+local.properties
+.DS_Store
+.firebase/
+
+# Gotowe paczki trafiają do GitHub Releases, nie do repozytorium
+outputs/
+*.apk
+*.aab
+*.zip
+desktop-app/node_modules/
+desktop-app/dist/
+
+# Klucze podpisujące – nigdy do repozytorium
+*.jks
+*.keystore

@@ -1,0 +1,32 @@
+{
+  "name": "rozmowy-desktop",
+  "version": "1.0.0",
+  "description": "Aplikacja komputerowa Rozmowy na macOS i Windows",
+  "author": "Rozmowy",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack:mac": "electron-builder --mac zip --arm64 --x64",
+    "pack:windows": "electron-builder --win dir --x64 && node make-windows-zip.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "pl.rozmowy.desktop",
+    "productName": "Rozmowy",
+    "directories": { "output": "dist" },
+    "files": ["main.cjs", "assets/**"],
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "icon": "assets/rozmowy.icns",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "icon": "assets/rozmowy.ico",
+      "target": ["dir"]
+    }
+  }
+}

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10130f">
+  <meta name="description" content="Rozmowy — komunikator na komputer i telefon">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Rozmowy</title>
+</head>
+<body>
+  <main id="auth-view" class="auth-view">
+    <section class="auth-card">
+      <div class="brand-mark">r.</div>
+      <p class="eyebrow">KOMUNIKATOR</p>
+      <h1 id="auth-title">Witaj ponownie</h1>
+      <p id="auth-description" class="muted">Zaloguj się, aby otworzyć swoje rozmowy.</p>
+      <form id="auth-form">
+        <div id="register-fields" hidden>
+          <label>Nazwa wyświetlana<input id="display-name" maxlength="32" autocomplete="name"></label>
+          <label>Numer telefonu<input id="phone-number" maxlength="24" autocomplete="tel" placeholder="+48500123456"></label>
+        </div>
+        <label>Adres e-mail<input id="email" type="email" required autocomplete="email"></label>
+        <label>Hasło<input id="password" type="password" required minlength="6" autocomplete="current-password"></label>
+        <label id="terms-row" class="terms-row" hidden><input id="terms" type="checkbox"> <span>Akceptuję <a href="/regulamin.html" target="_blank" rel="noopener">regulamin i politykę prywatności</a> oraz mam co najmniej 16 lat</span></label>
+        <p id="terms-note" class="muted terms-note">Logując się, akceptujesz <a href="/regulamin.html" target="_blank" rel="noopener">regulamin i politykę prywatności</a>.</p>
+        <p id="auth-error" class="error" role="alert"></p>
+        <button id="auth-submit" class="primary-button" type="submit">Zaloguj się</button>
+      </form>
+      <button id="auth-switch" class="link-button" type="button">Nie masz konta? Zarejestruj się</button>
+      <button id="phone-login" class="link-button" type="button">Zaloguj się kodem QR z telefonu</button>
+    </section>
+  </main>
+
+  <main id="app-view" class="app-view" hidden>
+    <header class="topbar">
+      <div class="brand-lockup"><div class="brand-mark small">r.</div><span>Rozmowy</span></div>
+      <div class="topbar-actions"><span id="account-name" class="account-name"></span><button id="logout" class="quiet-button" type="button">Wyloguj</button></div>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar">
+        <section class="side-section">
+          <div class="section-heading"><h2>Relacje</h2><button id="new-story" class="small-add" type="button" title="Dodaj relację">＋</button></div>
+          <div id="story-list" class="story-list"><p class="muted small">Relacje tekstowe znikają po 24 godzinach.</p></div>
+        </section>
+        <section class="side-section">
+          <div class="section-heading"><h2>Osoby</h2><button id="add-contact" class="small-add" type="button" title="Dodaj osobę">＋</button></div>
+          <div id="people-list" class="list-stack"></div>
+        </section>
+        <section class="side-section">
+          <div class="section-heading"><h2>Grupy</h2><button id="new-group" class="small-add" type="button" title="Utwórz grupę">＋</button></div>
+          <div id="group-list" class="list-stack"></div>
+        </section>
+        <section class="side-section spaces-section">
+          <div class="section-heading"><h2>Przestrzenie</h2><button id="new-server" class="small-add" type="button" title="Utwórz przestrzeń">＋</button></div>
+          <div id="server-list" class="list-stack"></div>
+        </section>
+        <p class="sidebar-foot">Zainstaluj tę stronę z menu Chrome lub Edge, aby otwierać ją jak aplikację.</p>
+      </aside>
+      <section class="chat-pane">
+        <div id="welcome-pane" class="welcome-pane">
+          <div class="welcome-mark">r.</div>
+          <h1>Twoje rozmowy na komputerze</h1>
+          <p>Wybierz osobę, grupę lub kanał po lewej stronie.</p>
+        </div>
+        <div id="conversation" class="conversation" hidden>
+          <header class="conversation-header">
+            <div class="avatar" id="room-avatar">R</div>
+            <div class="room-title-wrap"><h1 id="room-title"></h1><p id="room-subtitle"></p></div>
+          </header>
+          <div id="thread" class="thread" aria-live="polite"></div>
+          <div id="reply-preview" class="reply-preview" hidden></div>
+          <form id="composer" class="composer">
+            <textarea id="message-input" rows="1" maxlength="2000" placeholder="Napisz wiadomość…" aria-label="Wiadomość"></textarea>
+            <button id="send-message" class="primary-button send-button" type="submit">Wyślij</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="choice-dialog" class="modal">
+    <form method="dialog" class="modal-card" id="choice-form">
+      <button class="modal-close" value="cancel" aria-label="Zamknij">×</button>
+      <h2 id="choice-title"></h2>
+      <div id="choice-content"></div>
+      <p id="choice-error" class="error"></p>
+      <div class="modal-actions"><button class="quiet-button" value="cancel">Anuluj</button><button id="choice-submit" class="primary-button" value="submit">Utwórz</button></div>
+    </form>
+  </dialog>
+  <dialog id="pair-dialog" class="modal">
+    <section class="modal-card pair-card">
+      <button id="pair-close" class="modal-close" type="button" aria-label="Zamknij">×</button>
+      <h2>Połącz z telefonem</h2>
+      <p class="muted">Otwórz Rozmowy na telefonie → Ustawienia → Zeskanuj kod QR. Zatwierdź urządzenie na telefonie.</p>
+      <div class="pair-code"><canvas id="pair-qr" width="256" height="256"></canvas></div>
+      <p id="pair-status" class="muted pair-status" aria-live="polite">Przygotowuję bezpieczny kod…</p>
+    </section>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/vendor/qrcode-generator.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

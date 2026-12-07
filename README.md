@@ -64,7 +64,7 @@ Wymagania: Android Studio z JDK 21 (JDK 25 nie jest jeszcze obsługiwane przez k
 ./gradlew assembleDebug
 ```
 
-APK pojawi się w `app/build/outputs/apk/debug/app-debug.apk`.
+APK pojawi się w `app/build/outputs/apk/debug/Rozmowy.apk`.
 
 Aplikację komputerową buduje się w folderze `desktop-app` (Electron):
 

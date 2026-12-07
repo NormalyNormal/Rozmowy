@@ -25,6 +25,13 @@ android {
         buildConfig = true
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+
+    // Zbudowany plik nazywa się jak aplikacja: Rozmowy.apk (zamiast app-debug.apk).
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "Rozmowy.apk"
+        }
+    }
 }
 
 kotlin {

@@ -129,6 +129,19 @@ service cloud.firestore {
       }
     }
 
+    // Wyszukiwanie po e-mailu: dokument o id = adres e-mail (małymi literami) wskazuje uid.
+    // Można odczytać tylko znając dokładny adres – listowania brak.
+    match /emailIndex/{email} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn() && !anonymousAuth()
+        && request.auth.token.email is string
+        && email == request.auth.token.email.lower()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && !anonymousAuth() && resource.data.uid == request.auth.uid;
+    }
+
     // Prośba dziecka o połączenie konta z rodzicem.
     match /kidLinks/{kidUid} {
       allow get: if signedIn() && (userUid() == kidUid || resource.data.parentUid == userUid());

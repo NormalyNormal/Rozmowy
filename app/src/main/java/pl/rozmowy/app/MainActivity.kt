@@ -125,6 +125,7 @@ private fun RozmowyApp(firebaseReady: Boolean) {
         var nearbyStatus by remember { mutableStateOf("") }
         var needsTerms by remember { mutableStateOf(false) }
         var isKid by remember { mutableStateOf(false) }
+        var indexedEmail by remember(currentUser?.uid) { mutableStateOf(false) }
         var kidContacts by remember { mutableStateOf(emptySet<String>()) }
         var kidSettings by remember { mutableStateOf(KidSettings()) }
         var kidParentUid by remember { mutableStateOf<String?>(null) }
@@ -165,6 +166,12 @@ private fun RozmowyApp(firebaseReady: Boolean) {
                 needsTerms = profile.exists() && profile.getString("termsVersion") != TERMS_VERSION
                 isKid = profile.getBoolean("kid") == true
                 if (profile.exists()) AppIcon.setKids(appContext, isKid)
+                // Pozwala znajomym znaleźć to konto po adresie e-mail (dokładny adres, bez przeglądania listy).
+                val email = user.email?.lowercase(Locale.ROOT)
+                if (profile.exists() && !email.isNullOrBlank() && !indexedEmail) {
+                    indexedEmail = true
+                    db.collection("emailIndex").document(email).set(mapOf("uid" to user.uid))
+                }
             }
             // Dla konta dziecka: lista zatwierdzonych przez rodzica kontaktów (filtr zaproszeń do rozmów grupowych).
             val contactsListener = db.collection("users").document(user.uid).collection("contacts").addSnapshotListener { snapshot, _ ->
@@ -595,6 +602,7 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
     var showCreateGroup by remember { mutableStateOf(false) }
     var showCreateServer by remember { mutableStateOf(false) }
     var showWriteStory by remember { mutableStateOf(false) }
+    var showAddByEmail by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var opening by remember { mutableStateOf(false) }
     var contactLookup by remember { mutableStateOf("") }
@@ -611,6 +619,36 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
         }
     }
     LaunchedEffect(Unit) { checkUpdates() }
+    // Wspólne dla wyszukiwania po numerze i po e-mailu: dodaje osobę (dziecko prosi rodzica o zgodę).
+    fun addFoundPerson(uid: String, displayName: String, ownLabel: String) {
+        if (uid == currentUser.uid) { contactLookup = ownLabel; return }
+        if (contacts.any { it.uid == uid }) { contactLookup = "$displayName już jest wśród Twoich znajomych."; return }
+        if (isKid) { requestKidContact(db, currentUser.uid, currentName, ChatUser(uid, displayName)) { contactLookup = it }; return }
+        val person = ChatUser(uid, displayName)
+        db.collection("users").document(currentUser.uid).collection("contacts").document(uid)
+            .set(mapOf("createdAt" to FieldValue.serverTimestamp()))
+            .addOnSuccessListener {
+                contactLookup = "Dodano ${displayName}. Otwieram czat…"
+                onOpenChat(person)
+            }
+            .addOnFailureListener { contactLookup = "Nie udało się dodać kontaktu. Sprawdź połączenie." }
+    }
+    fun addByEmail(email: String) {
+        val key = email.trim().lowercase(Locale.ROOT)
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(key).matches()) { contactLookup = "Wpisz poprawny adres e-mail."; return }
+        contactLookup = "Szukam $key…"
+        db.collection("emailIndex").document(key).get()
+            .addOnSuccessListener { entry ->
+                val uid = entry.getString("uid")
+                if (uid == null) { contactLookup = "Nie ma konta z tym adresem e-mail (albo ta osoba nie otworzyła jeszcze nowej wersji Rozmów)."; return@addOnSuccessListener }
+                db.collection("users").document(uid).get().addOnSuccessListener { profile ->
+                    val displayName = profile.getString("displayName")
+                    if (displayName == null) contactLookup = "Ta osoba nie dokończyła zakładania konta."
+                    else addFoundPerson(uid, displayName, "To Twój własny adres e-mail.")
+                }.addOnFailureListener { contactLookup = "Nie udało się wyszukać kontaktu. Sprawdź połączenie." }
+            }
+            .addOnFailureListener { contactLookup = "Nie udało się wyszukać kontaktu. Sprawdź połączenie." }
+    }
     val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data ?: return@rememberLauncherForActivityResult
         val columns = arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER)
@@ -629,20 +667,7 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
                     val doc = snapshot.documents.firstOrNull()
                     val displayName = doc?.getString("displayName")
                     if (doc == null || displayName == null) contactLookup = "Ta osoba nie ma jeszcze konta w Rozmowach."
-                    else if (doc.id == currentUser.uid) contactLookup = "To Twój własny numer."
-                    else if (isKid) {
-                        if (contacts.any { it.uid == doc.id }) contactLookup = "$displayName już jest wśród Twoich znajomych."
-                        else requestKidContact(db, currentUser.uid, currentName, ChatUser(doc.id, displayName)) { contactLookup = it }
-                    } else {
-                        val person = ChatUser(doc.id, displayName)
-                        db.collection("users").document(currentUser.uid).collection("contacts").document(doc.id)
-                            .set(mapOf("createdAt" to FieldValue.serverTimestamp()))
-                            .addOnSuccessListener {
-                                contactLookup = "Dodano ${displayName}. Otwieram czat…"
-                                onOpenChat(person)
-                            }
-                            .addOnFailureListener { contactLookup = "Nie udało się dodać kontaktu. Sprawdź reguły Firestore." }
-                    }
+                    else addFoundPerson(doc.id, displayName, "To Twój własny numer.")
                 }
                 .addOnFailureListener { contactLookup = "Nie udało się wyszukać kontaktu. Sprawdź połączenie." }
         }
@@ -736,16 +761,23 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Ustawienia", tint = Lime) }
             IconButton(onClick = onLogout) { Icon(Icons.Default.ExitToApp, contentDescription = "Wyloguj", tint = Muted) }
         }
-        FilledTonalButton(
-            onClick = {
-                contactLookup = ""
-                contactPicker.launch(Intent(Intent.ACTION_PICK).apply {
-                    type = ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
-                })
-            },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = if (isKid) KidSky else Lime)
-        ) { Icon(Icons.Default.PersonAdd, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (isKid) "Poproś o dodanie znajomego" else "Dodaj osobę z kontaktów") }
+        if (isKid) Text("Poproś o dodanie znajomego – rodzic to zatwierdzi", color = KidSky, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 10.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val accent = if (isKid) KidSky else Lime
+            FilledTonalButton(
+                onClick = {
+                    contactLookup = ""
+                    contactPicker.launch(Intent(Intent.ACTION_PICK).apply { type = ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE })
+                },
+                modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = accent)
+            ) { Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Z kontaktów", fontSize = 13.sp) }
+            FilledTonalButton(
+                onClick = { contactLookup = ""; showAddByEmail = true },
+                modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = accent)
+            ) { Text("@", fontWeight = FontWeight.Bold); Spacer(Modifier.width(6.dp)); Text("Przez e-mail", fontSize = 13.sp) }
+        }
         if (!isKid || kidSettings.groups) FilledTonalButton(
             onClick = { showCreateGroup = true },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -864,6 +896,27 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
         onDismiss = { showCreateServer = false },
         onCreated = { server -> showCreateServer = false; onOpenServer(server) }
     )
+    if (showAddByEmail) {
+        var email by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddByEmail = false },
+            title = { Text(if (isKid) "Poproś o znajomego" else "Dodaj przez e-mail") },
+            text = {
+                Column {
+                    Text(if (isKid) "Wpisz e-mail kolegi lub koleżanki. Rodzic dostanie prośbę o zgodę." else "Wpisz adres e-mail, którym ta osoba loguje się do Rozmów.", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = email, onValueChange = { email = it.take(100) }, singleLine = true, label = { Text("Adres e-mail") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = email.isNotBlank(), onClick = { showAddByEmail = false; addByEmail(email) }) {
+                    Text(if (isKid) "Wyślij prośbę" else "Dodaj", color = Lime)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddByEmail = false }) { Text("Anuluj") } }
+        )
+    }
     if (showWriteStory) WriteStoryDialog(
         currentUser, currentName, db,
         onDismiss = { showWriteStory = false },

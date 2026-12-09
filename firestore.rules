@@ -41,6 +41,19 @@ service cloud.firestore {
       let path = /databases/$(database)/documents/kidRequests/$(kid + '_' + target);
       return existsAfter(path) && getAfter(path).data.status == 'approved' && getAfter(path).data.parentUid == request.auth.uid;
     }
+    // Tryb szkolny
+    function schoolPath(sid) { return /databases/$(database)/documents/schools/$(sid); }
+    function schoolOf(uid) { return exists(userDoc(uid)) ? get(userDoc(uid)).data.get('schoolId', '') : ''; }
+    function isStudent(uid) { return exists(userDoc(uid)) && get(userDoc(uid)).data.get('schoolRole', '') == 'student'; }
+    function isTeacherOf(sid) { return exists(schoolPath(sid)) && request.auth.uid in get(schoolPath(sid)).data.teacherUids; }
+    function isAdminOf(sid) { return exists(schoolPath(sid)) && request.auth.uid in get(schoolPath(sid)).data.adminUids; }
+    function schoolEmail(login, sid) { return login + '.' + sid + '@szkola.rozmowy-android.web.app'; }
+    // Uczeń rozmawia tylko z osobami ze swojej szkoły (uczniowie, nauczyciele z loginem i nauczyciele szkoły).
+    function schoolAllows(student, other) {
+      return !isStudent(student) || schoolOf(other) == schoolOf(student)
+        || other in get(schoolPath(schoolOf(student))).data.teacherUids;
+    }
+    function schoolPairOk(a, b) { return schoolAllows(a, b) && schoolAllows(b, a); }
     function isCallParticipant() {
       return signedIn() && (userUid() == resource.data.callerUid || userUid() == resource.data.calleeUid);
     }
@@ -104,23 +117,37 @@ service cloud.firestore {
     match /users/{userId} {
       function validProfile() {
         let d = request.resource.data;
-        return d.keys().hasOnly(['displayName', 'phoneNumber', 'createdAt', 'termsVersion', 'termsAcceptedAt', 'kid'])
+        return d.keys().hasOnly(['displayName', 'phoneNumber', 'createdAt', 'termsVersion', 'termsAcceptedAt', 'kid',
+            'schoolId', 'schoolRole', 'schoolLogin', 'mustChangePassword'])
           && d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 32
           && d.phoneNumber is string && d.phoneNumber.size() <= 16
-          && (d.phoneNumber.size() >= 8 || (d.get('kid', false) == true && d.phoneNumber.size() == 0))
-          && d.get('kid', false) is bool;
+          && (d.phoneNumber.size() >= 8 || ((d.get('kid', false) == true || 'schoolId' in d) && d.phoneNumber.size() == 0))
+          && d.get('kid', false) is bool
+          && d.get('mustChangePassword', false) is bool
+          && (('schoolId' in d) == ('schoolRole' in d)) && (('schoolId' in d) == ('schoolLogin' in d));
+      }
+      // Login szkolny: profil może założyć tylko konto, które szkoła wpisała na listę (roster).
+      function rosterOk() {
+        let d = request.resource.data;
+        let r = /databases/$(database)/documents/schools/$(d.schoolId)/roster/$(d.schoolLogin);
+        return exists(r) && get(r).data.role == d.schoolRole && d.schoolRole in ['student', 'teacher']
+          && request.auth.token.email == schoolEmail(d.schoolLogin, d.schoolId);
       }
       allow get, list: if signedIn();
-      allow create: if signedIn() && userUid() == userId && validProfile();
-      // Konto dziecka nie może samo przestać być kontem dziecka.
+      allow create: if signedIn() && userUid() == userId && validProfile()
+        && (!('schoolId' in request.resource.data) || rosterOk());
+      // Konto dziecka nie może samo przestać być kontem dziecka, a login szkolny – zmienić szkoły ani roli.
       allow update: if signedIn() && userUid() == userId && validProfile()
-        && request.resource.data.get('kid', false) == resource.data.get('kid', false);
+        && request.resource.data.get('kid', false) == resource.data.get('kid', false)
+        && request.resource.data.get('schoolId', '') == resource.data.get('schoolId', '')
+        && request.resource.data.get('schoolRole', '') == resource.data.get('schoolRole', '')
+        && request.resource.data.get('schoolLogin', '') == resource.data.get('schoolLogin', '');
       allow delete: if false;
 
       match /contacts/{contactUid} {
         allow get, list: if signedIn() && (userUid() == userId || (!anonymousAuth() && approvedParentOf(userId)));
         allow create: if signedIn() && request.resource.data.keys().hasOnly(['createdAt']) && (
-          (userUid() == userId && !isKid(userId))
+          (userUid() == userId && !isKid(userId) && schoolAllows(userId, contactUid))
           || (!anonymousAuth() && approvedParentOf(userId))
           || (!anonymousAuth() && approvedKidRequest(contactUid, userId))
         );
@@ -164,6 +191,46 @@ service cloud.firestore {
         && (request.auth.uid == resource.data.parentUid || (request.auth.uid == kidUid && resource.data.status == 'pending'));
     }
 
+    // Szkoła: id = kod szkoły. Zakłada ją zwykłe konto, które zostaje administratorem i nauczycielem.
+    match /schools/{sid} {
+      allow get: if signedIn();
+      allow list: if signedIn() && userUid() in resource.data.teacherUids;
+      allow create: if signedIn() && !anonymousAuth()
+        && !isKid(request.auth.uid) && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.get('schoolId', '') == ''
+        && sid.matches('^[a-z0-9]{3,12}$')
+        && request.resource.data.keys().hasOnly(['name', 'adminUids', 'teacherUids', 'createdBy', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
+        && request.resource.data.adminUids == [request.auth.uid]
+        && request.resource.data.teacherUids == [request.auth.uid]
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if signedIn() && !anonymousAuth() && request.auth.uid in resource.data.adminUids
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'adminUids', 'teacherUids'])
+        && request.resource.data.adminUids is list && request.resource.data.adminUids.size() >= 1
+        && request.resource.data.teacherUids is list && request.resource.data.teacherUids.size() <= 300;
+      allow delete: if false;
+
+      // Lista loginów szkolnych. Nauczyciel wpisuje uczniów, administrator – też nauczycieli.
+      match /roster/{login} {
+        allow get, list: if signedIn() && isTeacherOf(sid);
+        allow create: if signedIn() && !anonymousAuth()
+          && (isAdminOf(sid) || (isTeacherOf(sid) && request.resource.data.role == 'student'))
+          && login.matches('^[a-z0-9][a-z0-9.-]{1,30}$')
+          && request.resource.data.keys().hasOnly(['login', 'name', 'role', 'createdBy', 'createdAt'])
+          && request.resource.data.login == login
+          && request.resource.data.role in ['student', 'teacher']
+          && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 32
+          && request.resource.data.createdBy == request.auth.uid;
+        // Nowo założone konto dopisuje swój uid.
+        allow update: if signedIn() && !anonymousAuth()
+          && request.auth.token.email == schoolEmail(login, sid)
+          && !('uid' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid'])
+          && request.resource.data.uid == request.auth.uid;
+        allow delete: if signedIn() && !anonymousAuth() && isTeacherOf(sid);
+      }
+    }
+
     // Kontrola rodzicielska – zmienia ją tylko zatwierdzony rodzic.
     match /kidSettings/{kidUid} {
       allow get: if signedIn() && (userUid() == kidUid
@@ -203,6 +270,17 @@ service cloud.firestore {
 
     match /chats/{chatId} {
       allow get, list: if signedIn() && userUid() in resource.data.members;
+      // Czat klasy i ogłoszenia klasy zakłada nauczyciel szkoły (na początku jest w nim sam).
+      allow create: if signedIn() && !anonymousAuth()
+        && request.resource.data.type in ['class', 'news']
+        && request.resource.data.schoolId is string && isTeacherOf(request.resource.data.schoolId)
+        && request.resource.data.keys().hasOnly(['type', 'title', 'members', 'memberNames', 'teachers', 'muted', 'schoolId', 'classId', 'createdBy', 'createdAt', 'updatedAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 40
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.teachers == [request.auth.uid]
+        && request.resource.data.muted == []
+        && request.resource.data.memberNames is map
+        && request.resource.data.createdBy == request.auth.uid;
       allow create: if signedIn() && request.resource.data.members is list
         && request.resource.data.members.size() >= 2
         && request.resource.data.members.size() <= 100
@@ -210,7 +288,8 @@ service cloud.firestore {
         && (
           (request.resource.data.members.size() == 2
             && request.resource.data.keys().hasOnly(['members', 'updatedAt'])
-            && kidPairOk(request.resource.data.members[0], request.resource.data.members[1]))
+            && kidPairOk(request.resource.data.members[0], request.resource.data.members[1])
+            && schoolPairOk(request.resource.data.members[0], request.resource.data.members[1]))
           ||
           (request.resource.data.type == 'group'
             && request.resource.data.title is string
@@ -224,13 +303,27 @@ service cloud.firestore {
       allow update: if signedIn() && userUid() in resource.data.members
         && request.resource.data.members == resource.data.members
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']);
+      // Nauczyciel klasy dodaje/usuwa uczniów, nauczycieli i wycisza uczniów.
+      allow update: if signedIn() && !anonymousAuth()
+        && resource.data.get('type', '') in ['class', 'news']
+        && request.auth.uid in resource.data.teachers
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames', 'teachers', 'muted', 'title', 'updatedAt'])
+        && request.resource.data.members is list && request.resource.data.members.size() <= 200
+        && request.resource.data.teachers is list && request.resource.data.teachers.size() >= 1
+        && request.resource.data.muted is list;
       allow delete: if false;
       match /messages/{messageId} {
         function isChatMember() {
           return signedIn() && userUid() in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
         }
+        function chat() { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
+        // Ogłoszenia pisze tylko nauczyciel; wyciszony uczeń nie pisze.
+        function mayPost() {
+          return (chat().get('type', '') != 'news' || userUid() in chat().teachers)
+            && !(userUid() in chat().get('muted', []));
+        }
         allow get, list: if isChatMember();
-        allow create: if isChatMember()
+        allow create: if isChatMember() && mayPost()
           && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt', 'replyToText', 'replyToSender'])
           && request.resource.data.senderId == userUid()
           && request.resource.data.text is string
@@ -243,7 +336,9 @@ service cloud.firestore {
           && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([userUid()])
           && request.resource.data.get('reactions', {}).keys().hasOnly(get(/databases/$(database)/documents/chats/$(chatId)).data.members)
           && request.resource.data.get('reactions', {}).get(userUid(), '') in ['👍', '❤️', '😂', '😮', ''];
-        allow delete: if false;
+        // Moderacja: nauczyciel usuwa wiadomości w czacie klasy i ogłoszeniach.
+        allow delete: if signedIn() && !anonymousAuth()
+          && chat().get('type', '') in ['class', 'news'] && request.auth.uid in chat().teachers;
       }
     }
 
@@ -251,7 +346,7 @@ service cloud.firestore {
       allow get, list: if signedIn() && resource.data.expiresAt > request.time;
       allow create: if signedIn()
         && request.resource.data.ownerUid == userUid()
-        && !isKid(userUid())
+        && !isKid(userUid()) && !isStudent(userUid())
         && request.resource.data.ownerName is string
         && request.resource.data.ownerName.size() <= 32
         && request.resource.data.text is string
@@ -405,6 +500,7 @@ service cloud.firestore {
         && request.resource.data.calleeUid != userUid()
         && request.resource.data.status == 'ringing'
         && kidPairOk(userUid(), request.resource.data.calleeUid)
+        && schoolPairOk(userUid(), request.resource.data.calleeUid)
         && kidFlag(userUid(), 'calls', true)
         && kidFlag(request.resource.data.calleeUid, 'calls', true);
       allow get, list: if isCallParticipant();

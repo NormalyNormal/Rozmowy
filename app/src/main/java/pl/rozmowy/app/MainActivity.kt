@@ -72,7 +72,7 @@ private val Muted = Color(0xFF92998D)
 private val Error = Color(0xFFFF9E91)
 
 data class ChatUser(val uid: String, val name: String)
-data class ChatRoom(val id: String, val title: String, val members: List<ChatUser>, val isGroup: Boolean, val serverId: String? = null, val channelId: String? = null, val createdBy: String? = null)
+data class ChatRoom(val id: String, val title: String, val members: List<ChatUser>, val isGroup: Boolean, val serverId: String? = null, val channelId: String? = null, val createdBy: String? = null, val kind: String = "direct")
 data class ChatServer(val id: String, val title: String, val members: List<ChatUser>, val ownerUid: String)
 data class ChatChannel(val id: String, val name: String, val server: ChatServer)
 data class TextStory(val id: String, val ownerUid: String, val ownerName: String, val text: String, val expiresAt: Long)
@@ -112,6 +112,11 @@ private fun RozmowyApp(firebaseReady: Boolean) {
         var activeCall by remember { mutableStateOf<CallRoute?>(null) }
         var showSettings by remember { mutableStateOf(false) }
         var showMap by remember { mutableStateOf(false) }
+        var showSchool by remember { mutableStateOf(false) }
+        var isStudent by remember { mutableStateOf(false) }
+        var schoolId by remember { mutableStateOf("") }
+        var schoolLogin by remember { mutableStateOf("") }
+        var mustChangePassword by remember { mutableStateOf(false) }
         var activeGroupCall by remember { mutableStateOf<GroupCallRoute?>(null) }
         var groupInvite by remember { mutableStateOf<Pair<GroupCallRoute, String>?>(null) }
         val dismissedInvites = remember { mutableStateMapOf<String, Long>() }
@@ -165,6 +170,10 @@ private fun RozmowyApp(firebaseReady: Boolean) {
                 myDisplayName = profile.getString("displayName") ?: ""
                 needsTerms = profile.exists() && profile.getString("termsVersion") != TERMS_VERSION
                 isKid = profile.getBoolean("kid") == true
+                isStudent = profile.getString("schoolRole") == "student"
+                schoolId = profile.getString("schoolId") ?: ""
+                schoolLogin = profile.getString("schoolLogin") ?: ""
+                mustChangePassword = profile.getBoolean("mustChangePassword") == true
                 if (profile.exists()) AppIcon.setKids(appContext, isKid)
                 // Pozwala znajomym znaleźć to konto po adresie e-mail (dokładny adres, bez przeglądania listy).
                 val email = user.email?.lowercase(Locale.ROOT)
@@ -208,9 +217,9 @@ private fun RozmowyApp(firebaseReady: Boolean) {
             onDispose { settingsListener.remove(); linkListener.remove() }
         }
 
-        DisposableEffect(currentUser?.uid, nearbyEnabled, isKid) {
+        DisposableEffect(currentUser?.uid, nearbyEnabled, isKid, isStudent) {
             val user = currentUser
-            if (user == null || !nearbyEnabled || isKid || !hasNearbyPermissions(appContext)) return@DisposableEffect onDispose { }
+            if (user == null || !nearbyEnabled || isKid || isStudent || !hasNearbyPermissions(appContext)) return@DisposableEffect onDispose { }
             val adder = NearbyAdder(appContext, db, user,
                 myName = { myDisplayName.ifBlank { user.displayName ?: "Znajomy" } },
                 onStatus = { nearbyStatus = it; Toast.makeText(appContext, it, Toast.LENGTH_SHORT).show() },
@@ -235,6 +244,8 @@ private fun RozmowyApp(firebaseReady: Boolean) {
 
         when {
             currentUser == null -> AuthScreen(auth, db)
+            mustChangePassword -> SetPasswordScreen(db, currentUser!!, onSignOut = { auth.signOut() })
+            showSchool -> SchoolScreen(db, currentUser!!, myDisplayName.ifBlank { currentUser!!.displayName ?: "Nauczyciel" }, onBack = { showSchool = false })
             activeGroupCall != null -> GroupCallScreen(
                 db = db,
                 currentUser = currentUser!!,
@@ -242,7 +253,9 @@ private fun RozmowyApp(firebaseReady: Boolean) {
                 route = activeGroupCall!!,
                 onLeave = { activeGroupCall = null }
             )
-            showSettings -> SettingsScreen(db, currentUser!!, isKid = isKid, desktopAllowed = !isKid || kidSettings.desktop, onBack = { showSettings = false }, nearbyEnabled = nearbyEnabled, nearbyStatus = nearbyStatus, onNearbyChanged = { nearbyEnabled = it; nearbyStatus = "" })
+            showSettings -> SettingsScreen(db, currentUser!!, isKid = isKid, isStudent = isStudent,
+                schoolLabel = if (schoolId.isNotBlank()) "$schoolLogin · kod szkoły $schoolId" else "",
+                onOpenSchool = { showSettings = false; showSchool = true }, desktopAllowed = !isKid || kidSettings.desktop, onBack = { showSettings = false }, nearbyEnabled = nearbyEnabled, nearbyStatus = nearbyStatus, onNearbyChanged = { nearbyEnabled = it; nearbyStatus = "" })
             showMap -> FriendsMapScreen(db, currentUser!!, onBack = { showMap = false }, onSharingChanged = { on -> sharingLocation = on; sharingVersion++ },
                 kidNote = when {
                     !isKid -> null
@@ -296,6 +309,8 @@ private fun RozmowyApp(firebaseReady: Boolean) {
                 db = db,
                 currentUser = currentUser!!,
                 isKid = isKid,
+                isStudent = isStudent,
+                schoolId = schoolId,
                 kidSettings = kidSettings,
                 onLogout = { auth.signOut() },
                 onOpenChat = { person ->
@@ -352,7 +367,7 @@ private fun RozmowyApp(firebaseReady: Boolean) {
 private data class PairDevice(val id: String, val desktopUid: String, val name: String)
 
 @Composable
-private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
+private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolLabel: String, onOpenSchool: () -> Unit, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var devices by remember { mutableStateOf(emptyList<PairDevice>()) }
     var pairCandidate by remember { mutableStateOf<PairDevice?>(null) }
@@ -386,7 +401,9 @@ private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             Spacer(Modifier.height(20.dp))
             Text("DODAWANIE PRZEZ ZBLIŻENIE", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text("Zbliż telefony na ok. metr i potrząśnijcie nimi – dodacie się do kontaktów. Znajomy też musi to włączyć. Działa przy otwartej aplikacji i włączonym Bluetooth.", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp))
-            if (isKid) {
+            if (isStudent) {
+                Text("Na loginie szkolnym znajomych dodajesz po loginie ze swojej szkoły.", color = Muted, fontSize = 12.sp)
+            } else if (isKid) {
                 Text("W Rozmowach Kids nowych znajomych zatwierdza rodzic, więc dodawanie przez zbliżenie jest wyłączone.", color = KidSky, fontSize = 12.sp)
             } else if (nearbyEnabled) {
                 Text("● Włączone – potrząśnij telefonem obok znajomego", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
@@ -399,10 +416,16 @@ private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             }
             if (nearbyStatus.isNotBlank()) Text(nearbyStatus, color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(20.dp))
-            if (!isKid) {
+            if (!isKid && !isStudent) {
                 MyKidsSection(db, currentUser.uid)
                 Spacer(Modifier.height(20.dp))
             }
+            Text("TRYB SZKOLNY", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (schoolLabel.isNotBlank()) Text("Login szkolny: $schoolLabel", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            if (isStudent) Text("Piszesz i rozmawiasz z osobami ze swojej szkoły.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            else if (!isKid) FilledTonalButton(onClick = onOpenSchool, modifier = Modifier.padding(top = 8.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("🎓  Szkoła, klasy i loginy uczniów") }
+            Spacer(Modifier.height(20.dp))
             if (!desktopAllowed) Text("Logowanie na komputerze wyłączył rodzic.", color = KidSky, fontSize = 12.sp)
             if (desktopAllowed) {
             Text("POŁĄCZENIE Z KOMPUTEREM", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -504,6 +527,8 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
     var password by remember { mutableStateOf("") }
     var termsAccepted by remember { mutableStateOf(false) }
     var kidSignup by remember { mutableStateOf(false) }
+    var schoolSignIn by remember { mutableStateOf(false) }
+    if (schoolSignIn) { SchoolLoginScreen(auth, onBack = { schoolSignIn = false }); return }
     if (kidSignup) { KidSignupScreen(auth, db, onBack = { kidSignup = false }); return }
     val authContext = androidx.compose.ui.platform.LocalContext.current
     var busy by remember { mutableStateOf(false) }
@@ -588,11 +613,15 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
         TextButton(onClick = { kidSignup = true; message = "" }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("✦ Załóż konto dla dziecka", color = KidSun, fontWeight = FontWeight.SemiBold)
         }
+        OutlinedButton(onClick = { schoolSignIn = true; message = "" }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(48.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF8FC8FF))) {
+            Text("🎓 Zaloguj się loginem szkolnym", color = Color(0xFF8FC8FF), fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
-private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, kidSettings: KidSettings, onLogout: () -> Unit, onOpenChat: (ChatUser) -> Unit, onOpenGroup: (ChatRoom) -> Unit, onOpenServer: (ChatServer) -> Unit, onOpenSettings: () -> Unit, onOpenMap: () -> Unit) {
+private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolId: String, kidSettings: KidSettings, onLogout: () -> Unit, onOpenChat: (ChatUser) -> Unit, onOpenGroup: (ChatRoom) -> Unit, onOpenServer: (ChatServer) -> Unit, onOpenSettings: () -> Unit, onOpenMap: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var contacts by remember { mutableStateOf(emptyList<ChatUser>()) }
     var groups by remember { mutableStateOf(emptyList<ChatRoom>()) }
@@ -634,7 +663,8 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             .addOnFailureListener { contactLookup = "Nie udało się dodać kontaktu. Sprawdź połączenie." }
     }
     fun addByEmail(email: String) {
-        val key = email.trim().lowercase(Locale.ROOT)
+        // Uczeń wpisuje sam login kolegi – zamieniamy go na adres loginu szkolnego tej samej szkoły.
+        val key = if (isStudent && '@' !in email) schoolEmail(email, schoolId) else email.trim().lowercase(Locale.ROOT)
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(key).matches()) { contactLookup = "Wpisz poprawny adres e-mail."; return }
         contactLookup = "Szukam $key…"
         db.collection("emailIndex").document(key).get()
@@ -727,12 +757,13 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             .addSnapshotListener { snapshot, exception ->
                 if (exception != null) error = "Nie można pobrać grup. Sprawdź połączenie."
                 else if (snapshot != null) groups = snapshot.documents.mapNotNull { doc ->
-                    if (doc.getString("type") != "group") return@mapNotNull null
+                    val type = doc.getString("type")
+                    if (type != "group" && type != "class" && type != "news") return@mapNotNull null
                     val names = (doc.get("memberNames") as? Map<*, *>)?.mapNotNull { (key, value) ->
                         if (key is String && value is String) key to value else null
                     }?.toMap().orEmpty()
                     val members = (doc.get("members") as? List<*>)?.filterIsInstance<String>()?.map { uid -> ChatUser(uid, names[uid] ?: "Użytkownik") }.orEmpty()
-                    ChatRoom(doc.id, doc.getString("title") ?: "Grupa", members, true, createdBy = doc.getString("createdBy"))
+                    ChatRoom(doc.id, doc.getString("title") ?: "Grupa", members, true, createdBy = doc.getString("createdBy"), kind = type)
                 }.sortedBy { it.title.lowercase(Locale.forLanguageTag("pl-PL")) }
             }
         onDispose { listener.remove() }
@@ -740,9 +771,12 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
 
     // Rozmowy Kids: dziecko widzi tylko to, co pochodzi od zatwierdzonych przez rodzica znajomych.
     val allowedUids = contacts.map { it.uid }.toSet() + currentUser.uid
-    val visibleStories = if (!isKid) stories else if (kidSettings.stories) stories.filter { it.ownerUid in allowedUids } else emptyList()
-    val visibleServers = if (!isKid) servers else if (kidSettings.groups) servers.filter { it.ownerUid in allowedUids } else emptyList()
-    val visibleGroups = if (!isKid) groups else if (kidSettings.groups) groups.filter { it.createdBy in allowedUids } else emptyList()
+    // Uczeń (login szkolny) widzi tylko to, co pochodzi od osób z jego kontaktów; czaty klas zawsze.
+    val visibleStories = when { isKid -> if (kidSettings.stories) stories.filter { it.ownerUid in allowedUids } else emptyList(); isStudent -> stories.filter { it.ownerUid in allowedUids }; else -> stories }
+    val visibleServers = when { isKid -> if (kidSettings.groups) servers.filter { it.ownerUid in allowedUids } else emptyList(); isStudent -> servers.filter { it.ownerUid in allowedUids }; else -> servers }
+    val visibleGroups = groups.filter { room ->
+        room.kind == "class" || room.kind == "news" || when { isKid -> kidSettings.groups && room.createdBy in allowedUids; isStudent -> room.createdBy in allowedUids; else -> true }
+    }.sortedBy { if (it.kind == "news") 0 else if (it.kind == "class") 1 else 2 }
     Column(Modifier.fillMaxSize().background(Ink)) {
         Row(Modifier.fillMaxWidth().background(if (isKid) Color(0xFF16222E) else Panel).padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isKid) KidsMark(36) else BrandMark(size = 36)
@@ -784,7 +818,7 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)
         ) { Text("＋  Utwórz grupę") }
         if (isKid) KidStatusCard(db, currentUser.uid, currentName) else ParentRequestsCard(db, currentUser.uid)
-        if (!isKid) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!isKid && !isStudent) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { showWriteStory = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("＋ Relacja") }
             FilledTonalButton(onClick = { showCreateServer = true }, modifier = Modifier.weight(1f), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("＋ Przestrzeń") }
         }
@@ -826,11 +860,13 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
                 items(visibleGroups, key = { it.id }) { group ->
                     Surface(onClick = { onOpenGroup(group) }, color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GroupAvatar(group.title)
+                            if (group.kind == "class" || group.kind == "news") Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(Panel2), contentAlignment = Alignment.Center) {
+                                Text(if (group.kind == "news") "📣" else "📚", fontSize = 22.sp)
+                            } else GroupAvatar(group.title)
                             Spacer(Modifier.width(11.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(group.title, color = Soft, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text("${group.members.size} uczestników", color = Muted, fontSize = 11.sp)
+                                Text(when (group.kind) { "news" -> "Ogłoszenia klasy"; "class" -> "Czat klasy · ${group.members.size} osób"; else -> "${group.members.size} uczestników" }, color = Muted, fontSize = 11.sp)
                             }
                             Text("›", color = Lime, fontSize = 24.sp)
                         }
@@ -900,12 +936,14 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
         var email by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddByEmail = false },
-            title = { Text(if (isKid) "Poproś o znajomego" else "Dodaj przez e-mail") },
+            title = { Text(if (isKid) "Poproś o znajomego" else if (isStudent) "Dodaj kogoś ze szkoły" else "Dodaj przez e-mail") },
             text = {
                 Column {
-                    Text(if (isKid) "Wpisz e-mail kolegi lub koleżanki. Rodzic dostanie prośbę o zgodę." else "Wpisz adres e-mail, którym ta osoba loguje się do Rozmów.", color = Muted, fontSize = 12.sp)
+                    Text(if (isKid) "Wpisz e-mail kolegi lub koleżanki. Rodzic dostanie prośbę o zgodę."
+                        else if (isStudent) "Wpisz login szkolny kolegi lub nauczyciela, np. jan.kowalski."
+                        else "Wpisz adres e-mail, którym ta osoba loguje się do Rozmów.", color = Muted, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = email, onValueChange = { email = it.take(100) }, singleLine = true, label = { Text("Adres e-mail") },
+                    OutlinedTextField(value = email, onValueChange = { email = it.take(100) }, singleLine = true, label = { Text(if (isStudent) "Login szkolny" else "Adres e-mail") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
                 }
             },
@@ -1127,6 +1165,23 @@ private fun DirectChatScreen(db: FirebaseFirestore, room: ChatRoom, currentUser:
     var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    val schoolChat = room.kind == "class" || room.kind == "news"
+    var teachers by remember(chatId) { mutableStateOf(emptyList<String>()) }
+    var muted by remember(chatId) { mutableStateOf(emptyList<String>()) }
+    DisposableEffect(chatId, schoolChat) {
+        if (!schoolChat) return@DisposableEffect onDispose { }
+        val listener = db.collection("chats").document(chatId).addSnapshotListener { doc, _ ->
+            teachers = (doc?.get("teachers") as? List<*>)?.filterIsInstance<String>().orEmpty()
+            muted = (doc?.get("muted") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        }
+        onDispose { listener.remove() }
+    }
+    val amTeacher = currentUser.uid in teachers
+    val blockedNote = when {
+        room.kind == "news" && !amTeacher -> "W ogłoszeniach piszą tylko nauczyciele."
+        schoolChat && currentUser.uid in muted -> "Nauczyciel wyciszył Cię w tym czacie – możesz czytać, ale nie pisać."
+        else -> null
+    }
 
     DisposableEffect(chatId) {
         val listener = messageCollection
@@ -1154,9 +1209,9 @@ private fun DirectChatScreen(db: FirebaseFirestore, room: ChatRoom, currentUser:
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(room.title, color = Soft, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (room.isGroup) "Grupa · ${room.members.size} uczestników" else "Prywatna rozmowa", color = Muted, fontSize = 10.sp)
+                Text(when { room.kind == "news" -> "Ogłoszenia klasy"; room.kind == "class" -> "Czat klasy"; room.isGroup -> "Grupa · ${room.members.size} uczestników"; else -> "Prywatna rozmowa" }, color = Muted, fontSize = 10.sp)
             }
-            if (room.serverId == null && callsAllowed) {
+            if (room.serverId == null && callsAllowed && !schoolChat) {
                 IconButton(onClick = { onStartCall(false) }) { Icon(Icons.Default.Call, contentDescription = "Rozmowa głosowa", tint = Lime) }
                 IconButton(onClick = { onStartCall(true) }) { Icon(Icons.Default.Videocam, contentDescription = "Rozmowa wideo", tint = Lime) }
             }
@@ -1176,6 +1231,7 @@ private fun DirectChatScreen(db: FirebaseFirestore, room: ChatRoom, currentUser:
                         ownName = if (message.senderId == currentUser.uid) "Ty" else author,
                         myReaction = message.reactions[currentUser.uid],
                         onReply = { replyingTo = it },
+                        onDelete = if (schoolChat && amTeacher) { m -> messageCollection.document(m.id).delete().addOnFailureListener { status = "Nie udało się usunąć wiadomości." } } else null,
                         onReact = { emoji ->
                             val updated = message.reactions.toMutableMap()
                             if (updated[currentUser.uid] == emoji) updated.remove(currentUser.uid) else updated[currentUser.uid] = emoji
@@ -1186,7 +1242,8 @@ private fun DirectChatScreen(db: FirebaseFirestore, room: ChatRoom, currentUser:
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().background(Panel).padding(10.dp)) {
+        if (blockedNote != null) Text(blockedNote, color = Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(Panel).padding(16.dp))
+        else Column(Modifier.fillMaxWidth().background(Panel).padding(10.dp)) {
             replyingTo?.let { reply ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1396,7 +1453,7 @@ private fun VideoTrackView(track: org.webrtc.VideoTrack, eglContext: org.webrtc.
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, mine: Boolean, ownName: String, myReaction: String?, onReply: (ChatMessage) -> Unit, onReact: (String) -> Unit) {
+private fun MessageBubble(message: ChatMessage, mine: Boolean, ownName: String, myReaction: String?, onReply: (ChatMessage) -> Unit, onReact: (String) -> Unit, onDelete: ((ChatMessage) -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1416,8 +1473,13 @@ private fun MessageBubble(message: ChatMessage, mine: Boolean, ownName: String, 
                 message.text, color = if (mine) Color(0xFF172015) else Soft, fontSize = 14.sp, lineHeight = 20.sp,
                 modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (mine) Lime else Panel).padding(horizontal = 13.dp, vertical = 10.dp)
             )
-            TextButton(onClick = { onReply(message) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(26.dp)) {
-                Text("Odpowiedz", color = Muted, fontSize = 10.sp)
+            Row {
+                TextButton(onClick = { onReply(message) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(26.dp)) {
+                    Text("Odpowiedz", color = Muted, fontSize = 10.sp)
+                }
+                if (onDelete != null) TextButton(onClick = { onDelete(message) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp), modifier = Modifier.height(26.dp)) {
+                    Text("Usuń", color = Error, fontSize = 10.sp)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 listOf("👍", "❤️", "😂", "😮").forEach { emoji ->

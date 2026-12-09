@@ -1,5 +1,5 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
-import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInAnonymously, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInAnonymously, signOut, updatePassword } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {
   getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc, addDoc, updateDoc,
   onSnapshot, query, where, orderBy, limit, serverTimestamp, Timestamp, deleteField
@@ -71,6 +71,38 @@ $('auth-switch').addEventListener('click', () => {
   showAuthError();
 });
 
+// Login szkolny: kod szkoły + login → adres login.kod@szkola.rozmowy-android.web.app
+let schoolMode = false;
+$('school-login').addEventListener('click', () => {
+  schoolMode = !schoolMode;
+  if (schoolMode && registering) $('auth-switch').click();
+  $('school-code-row').hidden = !schoolMode;
+  $('school-code').required = schoolMode;
+  $('email').type = schoolMode ? 'text' : 'email';
+  $('email').placeholder = schoolMode ? 'np. jan.kowalski' : '';
+  $('email-label').textContent = schoolMode ? 'Login szkolny' : 'Adres e-mail';
+  $('auth-switch').hidden = schoolMode;
+  $('auth-title').textContent = schoolMode ? 'Login szkolny' : 'Witaj ponownie';
+  $('auth-description').textContent = schoolMode ? 'Kod szkoły, login i hasło dostajesz od nauczyciela.' : 'Zaloguj się, aby otworzyć swoje rozmowy.';
+  $('school-login').textContent = schoolMode ? 'Mam zwykłe konto · Zaloguj się e-mailem' : '🎓 Zaloguj się loginem szkolnym';
+  showAuthError();
+});
+
+async function requireOwnPassword(user) {
+  const profile = await getDoc(doc(db, 'users', user.uid));
+  if (profile.data()?.mustChangePassword !== true) return;
+  for (;;) {
+    const first = prompt('Pierwsze logowanie: ustaw własne hasło (min. 6 znaków).');
+    if (first === null) { await signOut(auth); throw new Error('Aby korzystać z loginu szkolnego, ustaw własne hasło.'); }
+    if (first.length < 6) { alert('Hasło musi mieć co najmniej 6 znaków.'); continue; }
+    if (prompt('Powtórz nowe hasło.') !== first) { alert('Hasła się różnią.'); continue; }
+    await updatePassword(user, first);
+    await updateDoc(doc(db, 'users', user.uid), { mustChangePassword: false });
+    alert('Hasło zapisane.');
+    return;
+  }
+}
+
 $('auth-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const email = $('email').value.trim();
@@ -86,6 +118,16 @@ $('auth-form').addEventListener('submit', async (event) => {
       if (!$('terms').checked) throw new Error('Aby założyć konto, zaakceptuj regulamin i politykę prywatności.');
       const result = await createUserWithEmailAndPassword(auth, email, password);
       await setDoc(doc(db, 'users', result.user.uid), { displayName: name, phoneNumber: phone, createdAt: serverTimestamp(), termsVersion: TERMS_VERSION, termsAcceptedAt: serverTimestamp() });
+    } else if (schoolMode) {
+      const code = $('school-code').value.trim().toLowerCase();
+      const login = email.toLowerCase();
+      try {
+        const result = await signInWithEmailAndPassword(auth, `${login}.${code}@szkola.rozmowy-android.web.app`, password);
+        await requireOwnPassword(result.user);
+      } catch (error) {
+        if (error.message?.startsWith('Aby korzystać')) throw error;
+        throw new Error('Nie udało się zalogować. Sprawdź kod szkoły, login i hasło.');
+      }
     } else await signInWithEmailAndPassword(auth, email, password);
   } catch (error) {
     showAuthError(error.message === 'Firebase: Error (auth/invalid-credential).' ? 'E-mail lub hasło są nieprawidłowe.' : error.message || 'Nie udało się zalogować.');

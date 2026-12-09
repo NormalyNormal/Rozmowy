@@ -2,7 +2,7 @@
 
 **Polski komunikator na Androida, Maca i Windowsa.** Czaty prywatne i grupowe, rozmowy głosowe i wideo, mapa znajomych, relacje, przestrzenie z kanałami oraz dodawanie znajomych przez zbliżenie telefonów i potrząśnięcie.
 
-Aktualna wersja: **1.10** · Android 7.0+ · interfejs po polsku
+Aktualna wersja: **1.11** · Android 7.0+ · interfejs po polsku
 
 <p align="center">
   <img src="docs/screenshots/01-kontakty.png" width="240" alt="Lista kontaktów">
@@ -33,6 +33,7 @@ Można też korzystać w przeglądarce: **[rozmowy-android.web.app](https://rozm
 
 **Rozmowy**
 - konta e-mail i hasło, dodawanie osób z kontaktów telefonu albo po adresie e-mail
+- tryb szkolny: szkoła wydaje loginy (w aplikacji albo hurtowo w [panelu szkoły](https://rozmowy-android.web.app/szkola.html)), czat klasy, ogłoszenia nauczyciela, wyciszanie i usuwanie wiadomości; uczeń pisze tylko z osobami ze swojej szkoły
 - czaty prywatne i grupowe na żywo, odpowiedzi na wiadomości, reakcje
 - rozmowy głosowe i wideo – jeden na jeden oraz grupowe do 6 osób
 - relacje tekstowe znikające po 24 godzinach

@@ -22,7 +22,8 @@
           <label>Nazwa wyświetlana<input id="display-name" maxlength="32" autocomplete="name"></label>
           <label>Numer telefonu<input id="phone-number" maxlength="24" autocomplete="tel" placeholder="+48500123456"></label>
         </div>
-        <label>Adres e-mail<input id="email" type="email" required autocomplete="email"></label>
+        <label id="school-code-row" hidden>Kod szkoły<input id="school-code" maxlength="12" autocomplete="organization"></label>
+        <label><span id="email-label">Adres e-mail</span><input id="email" type="email" required autocomplete="email"></label>
         <label>Hasło<input id="password" type="password" required minlength="6" autocomplete="current-password"></label>
         <label id="terms-row" class="terms-row" hidden><input id="terms" type="checkbox"> <span>Akceptuję <a href="/regulamin.html" target="_blank" rel="noopener">regulamin i politykę prywatności</a> oraz mam co najmniej 16 lat</span></label>
         <p id="terms-note" class="muted terms-note">Logując się, akceptujesz <a href="/regulamin.html" target="_blank" rel="noopener">regulamin i politykę prywatności</a>.</p>
@@ -30,6 +31,7 @@
         <button id="auth-submit" class="primary-button" type="submit">Zaloguj się</button>
       </form>
       <button id="auth-switch" class="link-button" type="button">Nie masz konta? Zarejestruj się</button>
+      <button id="school-login" class="link-button" type="button" style="color:#8fc8ff">🎓 Zaloguj się loginem szkolnym</button>
       <button id="phone-login" class="link-button" type="button">Zaloguj się kodem QR z telefonu</button>
     </section>
   </main>

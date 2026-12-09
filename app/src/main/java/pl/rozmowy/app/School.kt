@@ -145,9 +145,9 @@ fun issueSchoolAccount(
 // ---------- Logowanie loginem szkolnym ----------
 
 @Composable
-fun SchoolLoginScreen(auth: FirebaseAuth, onBack: () -> Unit) {
-    var code by remember { mutableStateOf("") }
-    var login by remember { mutableStateOf("") }
+fun SchoolLoginScreen(auth: FirebaseAuth, prefill: Pair<String, String>? = null, onBack: () -> Unit) {
+    var code by remember { mutableStateOf(prefill?.second ?: "") }
+    var login by remember { mutableStateOf(prefill?.first ?: "") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }

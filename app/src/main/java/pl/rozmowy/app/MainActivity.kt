@@ -139,7 +139,10 @@ private fun RozmowyApp(firebaseReady: Boolean) {
         val latestKidContacts by rememberUpdatedState(kidContacts)
 
         DisposableEffect(auth) {
-            val listener = FirebaseAuth.AuthStateListener { currentUser = it.currentUser }
+            val listener = FirebaseAuth.AuthStateListener { a ->
+                currentUser = a.currentUser
+                a.currentUser?.takeIf { !it.isAnonymous }?.email?.let { RecentAccounts.add(appContext, it) }
+            }
             auth.addAuthStateListener(listener)
             onDispose { auth.removeAuthStateListener(listener) }
         }
@@ -255,7 +258,8 @@ private fun RozmowyApp(firebaseReady: Boolean) {
             )
             showSettings -> SettingsScreen(db, currentUser!!, isKid = isKid, isStudent = isStudent,
                 schoolLabel = if (schoolId.isNotBlank()) "$schoolLogin · kod szkoły $schoolId" else "",
-                onOpenSchool = { showSettings = false; showSchool = true }, desktopAllowed = !isKid || kidSettings.desktop, onBack = { showSettings = false }, nearbyEnabled = nearbyEnabled, nearbyStatus = nearbyStatus, onNearbyChanged = { nearbyEnabled = it; nearbyStatus = "" })
+                onOpenSchool = { showSettings = false; showSchool = true },
+                onSwitchAccount = { showSettings = false; auth.signOut() }, desktopAllowed = !isKid || kidSettings.desktop, onBack = { showSettings = false }, nearbyEnabled = nearbyEnabled, nearbyStatus = nearbyStatus, onNearbyChanged = { nearbyEnabled = it; nearbyStatus = "" })
             showMap -> FriendsMapScreen(db, currentUser!!, onBack = { showMap = false }, onSharingChanged = { on -> sharingLocation = on; sharingVersion++ },
                 kidNote = when {
                     !isKid -> null
@@ -367,7 +371,7 @@ private fun RozmowyApp(firebaseReady: Boolean) {
 private data class PairDevice(val id: String, val desktopUid: String, val name: String)
 
 @Composable
-private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolLabel: String, onOpenSchool: () -> Unit, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
+private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolLabel: String, onOpenSchool: () -> Unit, onSwitchAccount: () -> Unit, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var devices by remember { mutableStateOf(emptyList<PairDevice>()) }
     var pairCandidate by remember { mutableStateOf<PairDevice?>(null) }
@@ -420,6 +424,12 @@ private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
                 MyKidsSection(db, currentUser.uid)
                 Spacer(Modifier.height(20.dp))
             }
+            Text("KONTO", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Zalogowano jako ${RecentAccounts.label(currentUser.email ?: "")}", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            FilledTonalButton(onClick = onSwitchAccount, modifier = Modifier.padding(top = 8.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("🔄  Przeloguj na inne konto") }
+            Text("Wylogujesz się z tego konta. Przy logowaniu wybierzesz je z listy ostatnich kont – hasło trzeba wpisać ponownie.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(20.dp))
             Text("TRYB SZKOLNY", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             if (schoolLabel.isNotBlank()) Text("Login szkolny: $schoolLabel", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             if (isStudent) Text("Piszesz i rozmawiasz z osobami ze swojej szkoły.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
@@ -528,7 +538,10 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
     var termsAccepted by remember { mutableStateOf(false) }
     var kidSignup by remember { mutableStateOf(false) }
     var schoolSignIn by remember { mutableStateOf(false) }
-    if (schoolSignIn) { SchoolLoginScreen(auth, onBack = { schoolSignIn = false }); return }
+    var schoolPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val recentContext = androidx.compose.ui.platform.LocalContext.current
+    var recent by remember { mutableStateOf(RecentAccounts.list(recentContext)) }
+    if (schoolSignIn) { SchoolLoginScreen(auth, prefill = schoolPrefill, onBack = { schoolSignIn = false; schoolPrefill = null }); return }
     if (kidSignup) { KidSignupScreen(auth, db, onBack = { kidSignup = false }); return }
     val authContext = androidx.compose.ui.platform.LocalContext.current
     var busy by remember { mutableStateOf(false) }
@@ -544,6 +557,24 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
         Spacer(Modifier.height(6.dp))
         Text(if (registering) "Konto pozwoli rozmawiać z dowolnego miejsca." else "Zaloguj się, aby otworzyć swoje rozmowy.", color = Muted, fontSize = 13.sp)
         Spacer(Modifier.height(24.dp))
+        if (!registering && recent.isNotEmpty()) {
+            Text("OSTATNIO UŻYWANE KONTA", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            recent.forEach { account ->
+                Surface(onClick = {
+                    val school = RecentAccounts.schoolParts(account)
+                    if (school != null) { schoolPrefill = school; schoolSignIn = true } else { email = account; password = "" }
+                    message = ""
+                }, color = if (email == account) Panel2 else Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Row(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(RecentAccounts.label(account), color = Soft, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { RecentAccounts.remove(recentContext, account); recent = RecentAccounts.list(recentContext) }) {
+                            Text("✕", color = Muted)
+                        }
+                    }
+                }
+            }
+            Text("Wybierz konto i wpisz hasło albo zaloguj się na inne poniżej.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+        }
         if (registering) {
             OutlinedTextField(value = name, onValueChange = { name = it.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nazwa wyświetlana") }, singleLine = true)
             Spacer(Modifier.height(10.dp))

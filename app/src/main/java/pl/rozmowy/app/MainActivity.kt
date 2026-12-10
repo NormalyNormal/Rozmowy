@@ -772,7 +772,7 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
     }
 
     DisposableEffect(currentUser.uid) {
-        val listener = db.collection("stories").whereGreaterThan("expiresAt", com.google.firebase.Timestamp.now())
+        val listener = db.collection("stories").whereGreaterThan("expiresAt", com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis() + 5 * 60 * 1000L)))
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null) stories = snapshot.documents.mapNotNull { doc ->
                     val text = doc.getString("text") ?: return@mapNotNull null

@@ -280,7 +280,7 @@ function startListeners() {
     renderServers();
   }, (error) => toast(`Nie można pobrać przestrzeni: ${error.message}`));
 
-  stopStories = onSnapshot(query(collection(db, 'stories'), where('expiresAt', '>', Timestamp.now())), (snapshot) => {
+  stopStories = onSnapshot(query(collection(db, 'stories'), where('expiresAt', '>', Timestamp.fromMillis(Date.now() + 5 * 60 * 1000))), (snapshot) => {
     const stories = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
     renderStories(stories);
   }, (error) => console.warn('Nie udało się pobrać relacji', error));

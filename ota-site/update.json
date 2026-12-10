@@ -1,6 +1,6 @@
 {
-  "versionCode": 15,
-  "versionName": "1.12",
+  "versionCode": 16,
+  "versionName": "1.12.1",
   "packageUrl": "https://rozmowy-android.web.app/Rozmowy-update.zip",
-  "releaseNotes": "Nowość: przelogowanie na inne konto – w Ustawieniach „🔄 Przeloguj na inne konto”, a przy logowaniu lista ostatnio używanych kont (bez zapamiętywania haseł)."
+  "releaseNotes": "Poprawka: relacje znajomych znowu się wczytują (baza odrzucała zapytanie przez minimalną różnicę czasu między telefonem a serwerem)."
 }

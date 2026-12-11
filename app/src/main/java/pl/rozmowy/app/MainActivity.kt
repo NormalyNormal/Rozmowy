@@ -842,7 +842,11 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             IconButton(onClick = { if (!checkingUpdates) checkUpdates() }, enabled = !checkingUpdates) {
                 Icon(Icons.Default.SystemUpdateAlt, contentDescription = "Sprawdź aktualizacje", tint = if (checkingUpdates) Muted else Lime)
             }
-            if (onOpenPhone != null) IconButton(onClick = onOpenPhone) { Icon(Icons.Default.Dialpad, contentDescription = "Telefon (SIP)", tint = Lime) }
+            if (onOpenPhone != null) IconButton(onClick = onOpenPhone) {
+                BadgedBox(badge = { if (SipPhone.unread.isNotEmpty()) Badge(containerColor = Lime) }) {
+                    Icon(Icons.Default.Dialpad, contentDescription = if (SipPhone.unread.isEmpty()) "Telefon (SIP)" else "Telefon (SIP), nowe wiadomości", tint = Lime)
+                }
+            }
             IconButton(onClick = onOpenMap) { Icon(Icons.Default.Map, contentDescription = "Mapa znajomych", tint = Lime) }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Ustawienia", tint = Lime) }
             IconButton(onClick = onLogout) { Icon(Icons.Default.ExitToApp, contentDescription = "Wyloguj", tint = Muted) }

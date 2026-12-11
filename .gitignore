@@ -19,3 +19,7 @@ desktop-app/dist/
 # Klucze podpisujące – nigdy do repozytorium
 *.jks
 *.keystore
+
+# Lokalne ustawienia Xcode i SwiftPM
+xcuserdata/
+.swiftpm/

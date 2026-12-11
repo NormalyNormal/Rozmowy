@@ -10,6 +10,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,7 +35,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import org.linphone.core.*
+import org.linphone.core.ChatMessage as LinphoneMessage
+import org.linphone.core.ChatRoom as LinphoneRoom
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -98,7 +106,28 @@ object SipStore {
     }
 
     fun clear(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
+
+    /** Historia wiadomości SIP – tylko na tym telefonie, usuwana razem z kontem. */
+    fun loadMessages(context: Context): List<SipMessage> = runCatching {
+        val array = JSONArray(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("messages", "[]"))
+        (0 until array.length()).map { i -> array.getJSONObject(i).let {
+            SipMessage(it.getLong("id"), it.getString("peer"), it.getString("text"), it.getBoolean("out"), it.getLong("time"), it.optBoolean("failed"))
+        } }
+    }.getOrDefault(emptyList())
+
+    fun saveMessages(context: Context, messages: List<SipMessage>) {
+        val array = JSONArray()
+        messages.takeLast(1000).forEach { m ->
+            array.put(JSONObject().put("id", m.id).put("peer", m.peer).put("text", m.text).put("out", m.outgoing).put("time", m.time).put("failed", m.failed))
+        }
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("messages", array.toString()).apply()
+    }
 }
+
+data class SipMessage(val id: Long, val peer: String, val text: String, val outgoing: Boolean, val time: Long, val failed: Boolean = false)
+
+/** Krótka nazwa rozmówcy z adresu sip:numer@domena. */
+fun sipPeerName(peer: String) = peer.removePrefix("sip:").removePrefix("sips:").substringBefore("@").substringBefore(";")
 
 /** Jeden rdzeń Linphone na całą aplikację. Stan jest obserwowany przez Compose. */
 object SipPhone {
@@ -121,6 +150,11 @@ object SipPhone {
         private set
     var accountLabel by mutableStateOf<String?>(null)
         private set
+    val messages = mutableStateListOf<SipMessage>()
+    var unread by mutableStateOf(setOf<String>())
+        private set
+    private var appContext: Context? = null
+    private val messageListeners = mutableListOf<ChatMessageListener>()
 
     private val listener = object : CoreListenerStub() {
         override fun onAccountRegistrationStateChanged(core: Core, account: Account, state: RegistrationState?, message: String) {
@@ -132,6 +166,13 @@ object SipPhone {
                 RegistrationState.Cleared, RegistrationState.None -> "Rozłączono"
                 else -> registration
             }
+        }
+
+        override fun onMessageReceived(core: Core, chatRoom: LinphoneRoom, message: LinphoneMessage) {
+            val text = message.utf8Text?.takeIf { it.isNotBlank() } ?: return
+            val peer = chatRoom.peerAddress.asStringUriOnly()
+            addMessage(SipMessage(System.nanoTime(), peer, text, false, message.time * 1000))
+            unread = unread + peer
         }
 
         override fun onCallStateChanged(core: Core, call: Call, state: Call.State?, message: String) {
@@ -171,12 +212,15 @@ object SipPhone {
 
     /** Uruchamia telefon z zapisanym kontem (jeśli jest). */
     fun start(context: Context) {
+        appContext = context.applicationContext
         val account = SipStore.load(context) ?: return
+        if (messages.isEmpty()) messages.addAll(SipStore.loadMessages(context))
         if (accountLabel == account.label && registration.isNotEmpty()) return
         apply(context, account)
     }
 
     fun apply(context: Context, data: SipAccountData) {
+        appContext = context.applicationContext
         val core = core(context)
         stopAccount()
         val factory = Factory.instance()
@@ -206,6 +250,8 @@ object SipPhone {
         call?.terminate()
         stopAccount()
         SipStore.clear(context)
+        messages.clear()
+        unread = emptySet()
         accountLabel = null
         registration = ""
     }
@@ -222,6 +268,54 @@ object SipPhone {
         callPeer = clean
         callState = "Łączenie…"
         core.inviteAddressWithParams(address, params) ?: return "Nie udało się zadzwonić."
+        return null
+    }
+
+    private fun addMessage(message: SipMessage) {
+        messages.add(message)
+        appContext?.let { SipStore.saveMessages(it, messages) }
+    }
+
+    /** Zamienia wpisany numer albo adres na pełny adres SIP rozmówcy. */
+    fun peerFor(target: String): String? {
+        val core = core ?: return null
+        val clean = target.trim().replace(" ", "")
+        if (clean.isEmpty()) return null
+        return core.interpretUrl(clean, true)?.asStringUriOnly()
+    }
+
+    fun markRead(peer: String) { if (peer in unread) unread = unread - peer }
+
+    /** Wysyła wiadomość SIP (SIP MESSAGE) przez konto użytkownika. Zwraca błąd albo null. */
+    fun sendMessage(peer: String, text: String): String? {
+        val core = core ?: return "Najpierw podłącz konto SIP w ustawieniach."
+        if (core.defaultAccount == null) return "Najpierw podłącz konto SIP w ustawieniach."
+        val body = text.trim().takeIf { it.isNotEmpty() } ?: return null
+        val address = core.interpretUrl(peer, true) ?: return "Nie rozumiem tego adresu."
+        val params = core.createConferenceParams(null)
+        params.isChatEnabled = true
+        params.isGroupEnabled = false
+        params.account = core.defaultAccount
+        params.chatParams?.backend = LinphoneRoom.Backend.Basic
+        val room = core.searchChatRoom(params, null, address, arrayOf(address))
+            ?: core.createChatRoom(params, arrayOf(address)) ?: return "Nie udało się otworzyć rozmowy."
+        val message = room.createMessageFromUtf8(body)
+        val local = SipMessage(System.nanoTime(), address.asStringUriOnly(), body, true, System.currentTimeMillis())
+        addMessage(local)
+        val listener = object : ChatMessageListenerStub() {
+            override fun onMsgStateChanged(message: LinphoneMessage, state: LinphoneMessage.State?) {
+                if (state == LinphoneMessage.State.NotDelivered) {
+                    val index = messages.indexOfFirst { it.id == local.id }
+                    if (index >= 0) { messages[index] = messages[index].copy(failed = true); appContext?.let { SipStore.saveMessages(it, messages) } }
+                }
+                if (state == LinphoneMessage.State.Delivered || state == LinphoneMessage.State.NotDelivered || state == LinphoneMessage.State.DeliveredToUser) {
+                    messageListeners.remove(this)
+                }
+            }
+        }
+        messageListeners.add(listener)
+        message.addListener(listener)
+        message.send()
         return null
     }
 
@@ -317,6 +411,18 @@ fun SipDialerScreen(onBack: () -> Unit, onOpenSettings: () -> Unit) {
     }
     fun withMic(action: String) { if (hasMic(context)) { if (action == "accept") SipPhone.accept() else message = SipPhone.dial(context, action) ?: "" } else { pending = action; micLauncher.launch(Manifest.permission.RECORD_AUDIO) } }
     val inCall = SipPhone.call != null
+    var tab by remember { mutableStateOf(0) }
+    var openChat by remember { mutableStateOf<String?>(null) }
+    val chatPeer = openChat
+    if (!inCall && chatPeer != null) {
+        SipChatScreen(chatPeer, onBack = { openChat = null }, onCall = { withMic(chatPeer) })
+        return
+    }
+    fun openChatFor(target: String) {
+        val peer = SipPhone.peerFor(target)
+        if (peer == null) message = if (SipPhone.accountLabel == null) "Najpierw podłącz konto SIP w ustawieniach." else "Wpisz numer albo adres SIP."
+        else { message = ""; openChat = peer }
+    }
 
     Column(Modifier.fillMaxSize().background(SInk)) {
         Row(Modifier.fillMaxWidth().background(SPanel).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -351,6 +457,16 @@ fun SipDialerScreen(onBack: () -> Unit, onOpenSettings: () -> Unit) {
                 }
                 Spacer(Modifier.height(24.dp))
             } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Klawiatura", if (SipPhone.unread.isEmpty()) "Wiadomości" else "Wiadomości (${SipPhone.unread.size})").forEachIndexed { index, label ->
+                        FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) }, modifier = Modifier.weight(1f),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SLime, selectedLabelColor = SInk, labelColor = SSoft))
+                    }
+                }
+                if (tab == 1) {
+                    SipConversations(onOpen = { openChat = it }, onNew = { openChatFor(it) })
+                    return@Column
+                }
                 if (SipPhone.accountLabel == null) {
                     Text("Aby dzwonić, podłącz swoje konto SIP od operatora.", color = SMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 20.dp))
                     Button(onClick = onOpenSettings, modifier = Modifier.padding(top = 12.dp), colors = ButtonDefaults.buttonColors(containerColor = SLime, contentColor = SInk)) { Text("Podłącz konto SIP") }
@@ -365,7 +481,10 @@ fun SipDialerScreen(onBack: () -> Unit, onOpenSettings: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 DialPad(onLongZero = { number += "+" }) { number += it }
                 Spacer(Modifier.height(18.dp))
-                RoundAction("Zadzwoń", SLime, Icons.Default.Call) { withMic(number) }
+                Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                    RoundAction("Zadzwoń", SLime, Icons.Default.Call) { withMic(number) }
+                    RoundAction("Napisz", SPanel2, Icons.AutoMirrored.Filled.Send) { openChatFor(number) }
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -400,5 +519,76 @@ private fun RoundAction(label: String, color: Color, icon: androidx.compose.ui.g
             Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, tint = if (color == SLime) SInk else Color.White) }
         }
         Text(label, color = SSoft, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun SipConversations(onOpen: (String) -> Unit, onNew: (String) -> Unit) {
+    var target by remember { mutableStateOf("") }
+    val conversations = SipPhone.messages.groupBy { it.peer }.map { (peer, list) -> peer to list.maxBy { it.time } }.sortedByDescending { it.second.time }
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = SSoft, unfocusedTextColor = SSoft, focusedBorderColor = SLime, cursorColor = SLime)
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(target, { target = it }, label = { Text("Numer lub adres SIP") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onNew(target) }) { Text("Napisz", color = SLime) }
+        }
+        Text("Wiadomości SIP (SMS przez operatora SIP) – działa, jeśli Twój operator je obsługuje. Historia zostaje tylko na tym telefonie.",
+            color = SMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 8.dp))
+        if (conversations.isEmpty()) Text("Nie masz jeszcze wiadomości SIP.", color = SMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(conversations, key = { it.first }) { (peer, last) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Surface(onClick = { onOpen(peer) }, color = SPanel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(sipPeerName(peer), color = SSoft, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                                if (peer in SipPhone.unread) Box(Modifier.size(10.dp).background(SLime, CircleShape))
+                            }
+                            Text((if (last.outgoing) "Ty: " else "") + last.text, color = SMuted, fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SipChatScreen(peer: String, onBack: () -> Unit, onCall: () -> Unit) {
+    var draft by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val thread = SipPhone.messages.filter { it.peer == peer }
+    val listState = rememberLazyListState()
+    LaunchedEffect(thread.size) { SipPhone.markRead(peer); if (thread.isNotEmpty()) listState.animateScrollToItem(thread.size - 1) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = SSoft, unfocusedTextColor = SSoft, focusedBorderColor = SLime, cursorColor = SLime)
+
+    Column(Modifier.fillMaxSize().background(SInk).imePadding()) {
+        Row(Modifier.fillMaxWidth().background(SPanel).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Wróć", tint = SLime) }
+            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                Text(sipPeerName(peer), color = SSoft, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(peer.removePrefix("sip:"), color = SMuted, fontSize = 11.sp, maxLines = 1)
+            }
+            IconButton(onClick = onCall) { Icon(Icons.Default.Call, contentDescription = "Zadzwoń", tint = SLime) }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(vertical = 12.dp)) {
+            items(thread, key = { it.id }) { m ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
+                    Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+                        Text(m.text, color = if (m.outgoing) SInk else SSoft, fontSize = 15.sp,
+                            modifier = Modifier.widthIn(max = 280.dp).background(if (m.outgoing) SLime else SPanel2, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
+                        if (m.failed) Text("Nie dostarczono", color = SError, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = SError, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
+        Row(Modifier.fillMaxWidth().background(SPanel).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(draft, { draft = it }, placeholder = { Text("Wiadomość SIP") }, colors = fieldColors, modifier = Modifier.weight(1f), maxLines = 4)
+            IconButton(onClick = { error = SipPhone.sendMessage(peer, draft) ?: ""; if (error.isEmpty()) draft = "" }, enabled = draft.isNotBlank()) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Wyślij", tint = if (draft.isNotBlank()) SLime else SMuted)
+            }
+        }
     }
 }

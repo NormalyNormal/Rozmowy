@@ -17,6 +17,22 @@ struct SipAccountData: Equatable {
     var label: String { "\(username)@\(effectiveDomain)" }
 }
 
+struct SipMessage: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var peer: String
+    var text: String
+    var outgoing: Bool
+    var time: Date
+    var failed = false
+}
+
+/// Krótka nazwa rozmówcy z adresu sip:numer@domena.
+func sipPeerName(_ peer: String) -> String {
+    var name = peer
+    for prefix in ["sips:", "sip:"] where name.hasPrefix(prefix) { name.removeFirst(prefix.count) }
+    return String(name.split(separator: "@").first ?? Substring(name)).components(separatedBy: ";").first ?? name
+}
+
 enum SipStore {
     private static let service = "pl.rozmowy.sip"
     private static let defaults = UserDefaults.standard
@@ -40,8 +56,18 @@ enum SipStore {
         SecItemAdd(add as CFDictionary, nil)
     }
 
+    /// Historia wiadomości SIP – tylko na tym iPhonie, usuwana razem z kontem.
+    static func loadMessages() -> [SipMessage] {
+        guard let data = defaults.data(forKey: "sip.messages") else { return [] }
+        return (try? JSONDecoder().decode([SipMessage].self, from: data)) ?? []
+    }
+
+    static func saveMessages(_ messages: [SipMessage]) {
+        if let data = try? JSONEncoder().encode(Array(messages.suffix(1000))) { defaults.set(data, forKey: "sip.messages") }
+    }
+
     static func clear() {
-        ["sip.server", "sip.username", "sip.domain", "sip.transport"].forEach { defaults.removeObject(forKey: $0) }
+        ["sip.server", "sip.username", "sip.domain", "sip.transport", "sip.messages"].forEach { defaults.removeObject(forKey: $0) }
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
     }
 
@@ -65,6 +91,8 @@ final class SipPhone: ObservableObject {
     @Published var callPeer = ""
     @Published var muted = false
     @Published var speaker = false
+    @Published var messages: [SipMessage] = []
+    @Published var unread: Set<String> = []
 
     private var core: Core?
     private var delegate: CoreDelegateStub?
@@ -79,6 +107,14 @@ final class SipPhone: ObservableObject {
         let stub = CoreDelegateStub(
             onCallStateChanged: { [weak self] core, call, state, message in
                 DispatchQueue.main.async { self?.update(core: core, call: call, state: state, message: message) }
+            },
+            onMessageReceived: { [weak self] _, room, message in
+                guard let text = message.utf8Text, !text.isEmpty, let peer = room.peerAddress?.asStringUriOnly() else { return }
+                let time = Date(timeIntervalSince1970: TimeInterval(message.time))
+                DispatchQueue.main.async {
+                    self?.add(SipMessage(peer: peer, text: text, outgoing: false, time: time))
+                    self?.unread.insert(peer)
+                }
             },
             onAccountRegistrationStateChanged: { [weak self] _, _, state, message in
                 DispatchQueue.main.async {
@@ -127,6 +163,7 @@ final class SipPhone: ObservableObject {
 
     /// Uruchamia telefon z zapisanym kontem (jeśli jest).
     func start() {
+        if messages.isEmpty { messages = SipStore.loadMessages() }
         guard let account = SipStore.load(), accountLabel != account.label || registration.isEmpty else { return }
         apply(account)
     }
@@ -165,6 +202,8 @@ final class SipPhone: ObservableObject {
         try? call?.terminate()
         stopAccount()
         SipStore.clear()
+        messages = []
+        unread = []
         accountLabel = nil
         registration = ""
     }
@@ -182,6 +221,57 @@ final class SipPhone: ObservableObject {
         inCall = true
         guard core.inviteAddressWithParams(addr: address, params: params) != nil else { inCall = false; return "Nie udało się zadzwonić." }
         return nil
+    }
+
+    private var messageDelegates: [ChatMessageDelegateStub] = []
+
+    private func add(_ message: SipMessage) {
+        messages.append(message)
+        SipStore.saveMessages(messages)
+    }
+
+    /// Zamienia wpisany numer albo adres na pełny adres SIP rozmówcy.
+    func peer(for target: String) -> String? {
+        let clean = target.replacingOccurrences(of: " ", with: "")
+        guard let core, !clean.isEmpty else { return nil }
+        return core.interpretUrl(url: clean, applyInternationalPrefix: true)?.asStringUriOnly()
+    }
+
+    func markRead(_ peer: String) { unread.remove(peer) }
+
+    /// Wysyła wiadomość SIP (SIP MESSAGE) przez konto użytkownika. Zwraca błąd albo nil.
+    func sendMessage(to peer: String, text: String) -> String? {
+        guard let core, let account = core.defaultAccount else { return "Najpierw podłącz konto SIP w ustawieniach." }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        guard let address = core.interpretUrl(url: peer, applyInternationalPrefix: true) else { return "Nie rozumiem tego adresu." }
+        do {
+            let params = try core.createConferenceParams(conference: nil)
+            params.chatEnabled = true
+            params.groupEnabled = false
+            params.account = account
+            params.chatParams?.backend = .Basic
+            let room = try core.searchChatRoom(params: params, localAddr: nil, remoteAddr: address, participants: [address])
+                ?? core.createChatRoom(params: params, participants: [address])
+            let message = try room.createMessageFromUtf8(message: body)
+            let local = SipMessage(peer: address.asStringUriOnly(), text: body, outgoing: true, time: Date())
+            add(local)
+            let delegate = ChatMessageDelegateStub(onMsgStateChanged: { [weak self] _, state in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if state == .NotDelivered, let index = self.messages.firstIndex(where: { $0.id == local.id }) {
+                        self.messages[index].failed = true
+                        SipStore.saveMessages(self.messages)
+                    }
+                }
+            })
+            messageDelegates.append(delegate)
+            message.addDelegate(delegate: delegate)
+            message.send()
+            return nil
+        } catch {
+            return "Nie udało się wysłać wiadomości."
+        }
     }
 
     func accept() {
@@ -283,17 +373,27 @@ struct SipDialerView: View {
     @ObservedObject private var phone = SipPhone.shared
     @State private var number = ""
     @State private var message = ""
+    @State private var tab = 0
+    @State private var chatPeer: String?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Text(phone.accountLabel.map { "\($0) · \(phone.registered ? "połączono" : phone.registration)" } ?? "Brak konta SIP")
                     .font(.caption).foregroundStyle(phone.registered ? Theme.lime : Theme.muted).lineLimit(1)
-                if phone.inCall { callView } else { dialView }
+                if phone.inCall { callView } else {
+                    Picker("Widok", selection: $tab) {
+                        Text("Klawiatura").tag(0)
+                        Text(phone.unread.isEmpty ? "Wiadomości" : "Wiadomości (\(phone.unread.count))").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    if tab == 0 { dialView } else { SipConversationsView(onOpen: { chatPeer = $0 }) }
+                }
             }
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.ink)
+            .navigationDestination(item: $chatPeer) { peer in SipChatView(peer: peer) }
             .navigationTitle("Telefon")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -323,8 +423,14 @@ struct SipDialerView: View {
         }
         if !message.isEmpty { Text(message).font(.caption).foregroundStyle(Theme.error) }
         DialPad(onPlus: { if number.hasSuffix("0") { number.removeLast() }; number += "+" }) { number.append($0) }
-        callButton("phone.fill", "Zadzwoń", Theme.lime) {
-            requestMic { ok in message = ok ? (phone.dial(number) ?? "") : "Zezwól na mikrofon w Ustawieniach iPhone'a." }
+        HStack(spacing: 40) {
+            callButton("phone.fill", "Zadzwoń", Theme.lime) {
+                requestMic { ok in message = ok ? (phone.dial(number) ?? "") : "Zezwól na mikrofon w Ustawieniach iPhone'a." }
+            }
+            callButton("paperplane.fill", "Napisz", Theme.panel2) {
+                if let peer = phone.peer(for: number) { message = ""; chatPeer = peer }
+                else { message = phone.accountLabel == nil ? "Najpierw podłącz konto SIP w ustawieniach." : "Wpisz numer albo adres SIP." }
+            }
         }
     }
 
@@ -395,5 +501,108 @@ private struct DialPad: View {
                 }
             }
         }
+    }
+}
+
+private struct SipConversationsView: View {
+    @ObservedObject private var phone = SipPhone.shared
+    let onOpen: (String) -> Void
+    @State private var target = ""
+    @State private var error = ""
+
+    private var conversations: [(peer: String, last: SipMessage)] {
+        Swift.Dictionary(grouping: phone.messages, by: { (m: SipMessage) in m.peer })
+            .compactMap { peer, list in list.max(by: { $0.time < $1.time }).map { (peer, $0) } }
+            .sorted { $0.last.time > $1.last.time }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                TextField("Numer lub adres SIP", text: $target)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
+                    .padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(Theme.soft)
+                Button("Napisz") {
+                    if let peer = phone.peer(for: target) { error = ""; target = ""; onOpen(peer) }
+                    else { error = phone.accountLabel == nil ? "Najpierw podłącz konto SIP w ustawieniach." : "Wpisz numer albo adres SIP." }
+                }
+                .bold().foregroundStyle(Theme.lime)
+            }
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(Theme.error) }
+            Text("Wiadomości SIP (SMS przez operatora SIP) – działa, jeśli Twój operator je obsługuje. Historia zostaje tylko na tym iPhonie.")
+                .font(.caption2).foregroundStyle(Theme.muted)
+            if conversations.isEmpty {
+                Text("Nie masz jeszcze wiadomości SIP.").font(.footnote).foregroundStyle(Theme.muted).padding(.top, 8)
+            }
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(conversations, id: \.peer) { item in
+                        Button { onOpen(item.peer) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(sipPeerName(item.peer)).bold().foregroundStyle(Theme.soft).lineLimit(1)
+                                    Text((item.last.outgoing ? "Ty: " : "") + item.last.text).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                                }
+                                Spacer()
+                                if phone.unread.contains(item.peer) { Circle().fill(Theme.lime).frame(width: 10, height: 10).accessibilityLabel("Nowe") }
+                            }
+                            .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+struct SipChatView: View {
+    let peer: String
+    @ObservedObject private var phone = SipPhone.shared
+    @State private var draft = ""
+    @State private var error = ""
+
+    private var thread: [SipMessage] { phone.messages.filter { $0.peer == peer } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(thread) { m in
+                            VStack(alignment: m.outgoing ? .trailing : .leading, spacing: 2) {
+                                Text(m.text).foregroundStyle(m.outgoing ? Theme.ink : Theme.soft)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(m.outgoing ? Theme.lime : Theme.panel2, in: RoundedRectangle(cornerRadius: 16))
+                                if m.failed { Text("Nie dostarczono").font(.caption2).foregroundStyle(Theme.error) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: m.outgoing ? .trailing : .leading)
+                            .id(m.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .onAppear { phone.markRead(peer); proxy.scrollTo(thread.last?.id, anchor: .bottom) }
+                .onChange(of: thread.count) {
+                    phone.markRead(peer)
+                    withAnimation { proxy.scrollTo(thread.last?.id, anchor: .bottom) }
+                }
+            }
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(Theme.error).padding(.horizontal) }
+            HStack {
+                TextField("Wiadomość SIP", text: $draft, axis: .vertical).lineLimit(1...4)
+                    .padding(10).background(Theme.panel2, in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(Theme.soft)
+                Button {
+                    error = phone.sendMessage(to: peer, text: draft) ?? ""
+                    if error.isEmpty { draft = "" }
+                } label: { Image(systemName: "paperplane.fill").font(.title3).foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.muted : Theme.lime) }
+                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityLabel("Wyślij")
+            }
+            .padding(10).background(Theme.panel)
+        }
+        .background(Theme.ink)
+        .navigationTitle(sipPeerName(peer))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

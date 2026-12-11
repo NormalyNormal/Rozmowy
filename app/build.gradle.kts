@@ -16,9 +16,14 @@ android {
         applicationId = "pl.rozmowy.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.12.1"
+        versionCode = 17
+        versionName = "1.13"
+        // Bez 32-bitowych emulatorów x86 – biblioteki SIP i WebRTC są duże.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
+
+    // Biblioteki natywne skompresowane w APK, żeby plik do pobrania był mniejszy.
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     buildFeatures {
         compose = true
@@ -57,5 +62,7 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.09")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // Połączenia SIP z własnego konta użytkownika (Linphone SDK, GPLv3).
+    implementation("org.linphone:linphone-sdk-android:5.5.48")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

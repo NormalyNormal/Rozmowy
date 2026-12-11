@@ -37,6 +37,7 @@ Można też korzystać w przeglądarce: **[rozmowy-android.web.app](https://rozm
 - tryb szkolny: szkoła wydaje loginy (w aplikacji albo hurtowo w [panelu szkoły](https://rozmowy-android.web.app/szkola.html)), czat klasy, ogłoszenia nauczyciela, wyciszanie i usuwanie wiadomości; uczeń pisze tylko z osobami ze swojej szkoły
 - czaty prywatne i grupowe na żywo, odpowiedzi na wiadomości, reakcje
 - rozmowy głosowe i wideo – jeden na jeden oraz grupowe do 6 osób
+- **telefon SIP** – podłączasz własne konto SIP od operatora (serwer, login, hasło) i dzwonisz na zwykłe numery oraz odbierasz połączenia na swój numer; dane konta zostają tylko na telefonie (wyłączone w Rozmowach Kids i na loginach szkolnych)
 - relacje tekstowe znikające po 24 godzinach
 - przestrzenie z kanałami tekstowymi (jak serwery w Discordzie)
 
@@ -124,8 +125,15 @@ Repozytorium jest połączone z projektem Firebase `rozmowy-android` (plik `app/
 ## Ograniczenia
 
 - Powiadomienia push, zdjęcia i pliki nie są jeszcze dostępne (wymagają planu Blaze w Firebase).
-- Połączenia przychodzące i aktualizacja położenia działają, gdy aplikacja jest otwarta.
+- Połączenia przychodzące (także SIP) i aktualizacja położenia działają, gdy aplikacja jest otwarta.
+- Telefon SIP jest w aplikacji na telefon – nie w przeglądarce ani na komputerze.
 - Rozmowy korzystają tylko z serwerów STUN – w niektórych sieciach (np. firmowych) połączenie może się nie zestawić bez serwera TURN.
 - Odległość „około metra” przy dodawaniu przez zbliżenie jest szacowana po sile sygnału Bluetooth i różni się między telefonami.
 - Rozmowy wideo i głosowe są na razie tylko w aplikacji na Androida.
 - Wiadomości nie są szyfrowane end-to-end.
+
+## Licencja
+
+Rozmowy są wolnym oprogramowaniem na licencji [GNU GPL v3](LICENSE): możesz je używać, kopiować, zmieniać i rozpowszechniać, o ile udostępniasz kod źródłowy na tej samej licencji.
+
+Połączenia SIP korzystają z [Linphone SDK](https://www.linphone.org) (© Belledonne Communications, GPLv3).

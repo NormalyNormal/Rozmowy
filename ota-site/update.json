@@ -1,6 +1,6 @@
 {
-  "versionCode": 16,
-  "versionName": "1.12.1",
+  "versionCode": 17,
+  "versionName": "1.13",
   "packageUrl": "https://rozmowy-android.web.app/Rozmowy-update.zip",
-  "releaseNotes": "Poprawka: relacje znajomych znowu się wczytują (baza odrzucała zapytanie przez minimalną różnicę czasu między telefonem a serwerem)."
+  "releaseNotes": "Nowość: telefon SIP. Podłącz w Ustawieniach własne konto SIP od operatora i dzwoń z klawiatury numerycznej na zwykłe numery i adresy SIP; odbieraj połączenia na swój numer, gdy Rozmowy są otwarte. Hasło SIP zostaje tylko na telefonie."
 }

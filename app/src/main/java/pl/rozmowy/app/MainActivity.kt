@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -113,6 +114,8 @@ private fun RozmowyApp(firebaseReady: Boolean) {
         var showSettings by remember { mutableStateOf(false) }
         var showMap by remember { mutableStateOf(false) }
         var showSchool by remember { mutableStateOf(false) }
+        var showSip by remember { mutableStateOf(false) }
+        var showSipSettings by remember { mutableStateOf(false) }
         var isStudent by remember { mutableStateOf(false) }
         var schoolId by remember { mutableStateOf("") }
         var schoolLogin by remember { mutableStateOf("") }
@@ -245,9 +248,16 @@ private fun RozmowyApp(firebaseReady: Boolean) {
             onDispose { publisher.stop() }
         }
 
+        // Telefon SIP z własnego konta – tylko dla dorosłych (nie dla Rozmów Kids ani loginów szkolnych).
+        val sipAllowed = currentUser != null && !isKid && !isStudent
+        LaunchedEffect(currentUser?.uid, sipAllowed) { if (sipAllowed) runCatching { SipPhone.start(appContext) } }
+
         when {
             currentUser == null -> AuthScreen(auth, db)
             mustChangePassword -> SetPasswordScreen(db, currentUser!!, onSignOut = { auth.signOut() })
+            sipAllowed && SipPhone.call != null && !showSipSettings -> SipDialerScreen(onBack = { showSip = false }, onOpenSettings = { showSipSettings = true })
+            sipAllowed && showSipSettings -> SipSettingsScreen(onBack = { showSipSettings = false })
+            sipAllowed && showSip -> SipDialerScreen(onBack = { showSip = false }, onOpenSettings = { showSipSettings = true })
             showSchool -> SchoolScreen(db, currentUser!!, myDisplayName.ifBlank { currentUser!!.displayName ?: "Nauczyciel" }, onBack = { showSchool = false })
             activeGroupCall != null -> GroupCallScreen(
                 db = db,
@@ -259,6 +269,7 @@ private fun RozmowyApp(firebaseReady: Boolean) {
             showSettings -> SettingsScreen(db, currentUser!!, isKid = isKid, isStudent = isStudent,
                 schoolLabel = if (schoolId.isNotBlank()) "$schoolLogin · kod szkoły $schoolId" else "",
                 onOpenSchool = { showSettings = false; showSchool = true },
+                onOpenSip = { showSettings = false; showSipSettings = true },
                 onSwitchAccount = { showSettings = false; auth.signOut() }, desktopAllowed = !isKid || kidSettings.desktop, onBack = { showSettings = false }, nearbyEnabled = nearbyEnabled, nearbyStatus = nearbyStatus, onNearbyChanged = { nearbyEnabled = it; nearbyStatus = "" })
             showMap -> FriendsMapScreen(db, currentUser!!, onBack = { showMap = false }, onSharingChanged = { on -> sharingLocation = on; sharingVersion++ },
                 kidNote = when {
@@ -330,7 +341,8 @@ private fun RozmowyApp(firebaseReady: Boolean) {
                 onOpenGroup = { room -> activeChat = room },
                 onOpenServer = { server -> activeServer = server },
                 onOpenSettings = { showSettings = true },
-                onOpenMap = { showMap = true }
+                onOpenMap = { showMap = true },
+                onOpenPhone = if (sipAllowed) ({ showSip = true }) else null
             )
         }
         if (currentUser != null && needsTerms) {
@@ -371,7 +383,7 @@ private fun RozmowyApp(firebaseReady: Boolean) {
 private data class PairDevice(val id: String, val desktopUid: String, val name: String)
 
 @Composable
-private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolLabel: String, onOpenSchool: () -> Unit, onSwitchAccount: () -> Unit, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
+private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolLabel: String, onOpenSchool: () -> Unit, onOpenSip: () -> Unit, onSwitchAccount: () -> Unit, desktopAllowed: Boolean, onBack: () -> Unit, nearbyEnabled: Boolean, nearbyStatus: String, onNearbyChanged: (Boolean) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var devices by remember { mutableStateOf(emptyList<PairDevice>()) }
     var pairCandidate by remember { mutableStateOf<PairDevice?>(null) }
@@ -436,6 +448,14 @@ private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             else if (!isKid) FilledTonalButton(onClick = onOpenSchool, modifier = Modifier.padding(top = 8.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("🎓  Szkoła, klasy i loginy uczniów") }
             Spacer(Modifier.height(20.dp))
+            if (!isKid && !isStudent) {
+                Text("TELEFON (SIP)", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(SipPhone.accountLabel?.let { "$it · ${SipPhone.registration}" } ?: "Podłącz własne konto SIP od operatora i dzwoń na zwykłe numery.",
+                    color = if (SipPhone.registered) Lime else Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                FilledTonalButton(onClick = onOpenSip, modifier = Modifier.padding(top = 8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("☎️  Konto SIP") }
+                Spacer(Modifier.height(20.dp))
+            }
             if (!desktopAllowed) Text("Logowanie na komputerze wyłączył rodzic.", color = KidSky, fontSize = 12.sp)
             if (desktopAllowed) {
             Text("POŁĄCZENIE Z KOMPUTEREM", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -652,7 +672,7 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
 }
 
 @Composable
-private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolId: String, kidSettings: KidSettings, onLogout: () -> Unit, onOpenChat: (ChatUser) -> Unit, onOpenGroup: (ChatRoom) -> Unit, onOpenServer: (ChatServer) -> Unit, onOpenSettings: () -> Unit, onOpenMap: () -> Unit) {
+private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isKid: Boolean, isStudent: Boolean, schoolId: String, kidSettings: KidSettings, onLogout: () -> Unit, onOpenChat: (ChatUser) -> Unit, onOpenGroup: (ChatRoom) -> Unit, onOpenServer: (ChatServer) -> Unit, onOpenSettings: () -> Unit, onOpenMap: () -> Unit, onOpenPhone: (() -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var contacts by remember { mutableStateOf(emptyList<ChatUser>()) }
     var groups by remember { mutableStateOf(emptyList<ChatRoom>()) }
@@ -822,6 +842,7 @@ private fun ContactsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             IconButton(onClick = { if (!checkingUpdates) checkUpdates() }, enabled = !checkingUpdates) {
                 Icon(Icons.Default.SystemUpdateAlt, contentDescription = "Sprawdź aktualizacje", tint = if (checkingUpdates) Muted else Lime)
             }
+            if (onOpenPhone != null) IconButton(onClick = onOpenPhone) { Icon(Icons.Default.Dialpad, contentDescription = "Telefon (SIP)", tint = Lime) }
             IconButton(onClick = onOpenMap) { Icon(Icons.Default.Map, contentDescription = "Mapa znajomych", tint = Lime) }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Ustawienia", tint = Lime) }
             IconButton(onClick = onLogout) { Icon(Icons.Default.ExitToApp, contentDescription = "Wyloguj", tint = Muted) }

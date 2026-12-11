@@ -16,8 +16,8 @@ android {
         applicationId = "pl.rozmowy.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.14"
+        versionCode = 19
+        versionName = "1.15"
         // Bez 32-bitowych emulatorów x86 – biblioteki SIP i WebRTC są duże.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

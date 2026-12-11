@@ -438,9 +438,11 @@ private fun SettingsScreen(db: FirebaseFirestore, currentUser: FirebaseUser, isK
             }
             Text("KONTO", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text("Zalogowano jako ${RecentAccounts.label(currentUser.email ?: "")}", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            FilledTonalButton(onClick = onSwitchAccount, modifier = Modifier.padding(top = 8.dp),
+            var askSwitch by remember { mutableStateOf(false) }
+            if (askSwitch) SwitchAccountDialog(currentUser, onDismiss = { askSwitch = false }, onSwitch = { askSwitch = false; onSwitchAccount() })
+            FilledTonalButton(onClick = { askSwitch = true }, modifier = Modifier.padding(top = 8.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel2, contentColor = Lime)) { Text("🔄  Przeloguj na inne konto") }
-            Text("Wylogujesz się z tego konta. Przy logowaniu wybierzesz je z listy ostatnich kont – hasło trzeba wpisać ponownie.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("Wylogujesz się z tego konta. Wrócisz na nie z listy ostatnich kont – hasłem albo PIN-em, jeśli go ustawisz.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(20.dp))
             Text("TRYB SZKOLNY", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             if (schoolLabel.isNotBlank()) Text("Login szkolny: $schoolLabel", color = Soft, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
@@ -561,6 +563,7 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
     var schoolPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
     val recentContext = androidx.compose.ui.platform.LocalContext.current
     var recent by remember { mutableStateOf(RecentAccounts.list(recentContext)) }
+    var pinAccount by remember { mutableStateOf<String?>(null) }
     if (schoolSignIn) { SchoolLoginScreen(auth, prefill = schoolPrefill, onBack = { schoolSignIn = false; schoolPrefill = null }); return }
     if (kidSignup) { KidSignupScreen(auth, db, onBack = { kidSignup = false }); return }
     val authContext = androidx.compose.ui.platform.LocalContext.current
@@ -580,20 +583,29 @@ private fun AuthScreen(auth: FirebaseAuth, db: FirebaseFirestore) {
         if (!registering && recent.isNotEmpty()) {
             Text("OSTATNIO UŻYWANE KONTA", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             recent.forEach { account ->
+                val hasPin = PinVault.has(recentContext, account)
                 Surface(onClick = {
+                    if (hasPin) { message = ""; pinAccount = account; return@Surface }
                     val school = RecentAccounts.schoolParts(account)
                     if (school != null) { schoolPrefill = school; schoolSignIn = true } else { email = account; password = "" }
                     message = ""
                 }, color = if (email == account) Panel2 else Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     Row(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(RecentAccounts.label(account), color = Soft, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { RecentAccounts.remove(recentContext, account); recent = RecentAccounts.list(recentContext) }) {
+                        if (hasPin) Text("🔒 PIN", color = Lime, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { RecentAccounts.remove(recentContext, account); PinVault.remove(recentContext, account); recent = RecentAccounts.list(recentContext) }) {
                             Text("✕", color = Muted)
                         }
                     }
                 }
             }
-            Text("Wybierz konto i wpisz hasło albo zaloguj się na inne poniżej.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+            pinAccount?.let { account ->
+                PinLoginDialog(auth, account, onDismiss = { pinAccount = null; recent = RecentAccounts.list(recentContext) }, onPasswordInstead = {
+                    val school = RecentAccounts.schoolParts(account)
+                    if (school != null) { schoolPrefill = school; schoolSignIn = true } else { email = account; password = "" }
+                })
+            }
+            Text("Wybierz konto i wpisz hasło (albo PIN 🔒) lub zaloguj się na inne poniżej.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
         }
         if (registering) {
             OutlinedTextField(value = name, onValueChange = { name = it.take(32) }, modifier = Modifier.fillMaxWidth(), label = { Text("Nazwa wyświetlana") }, singleLine = true)

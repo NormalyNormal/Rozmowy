@@ -1,6 +1,6 @@
 {
-  "versionCode": 18,
-  "versionName": "1.14",
+  "versionCode": 19,
+  "versionName": "1.15",
   "packageUrl": "https://rozmowy-android.web.app/Rozmowy-update.zip",
-  "releaseNotes": "Nowość: wiadomości SIP. W Telefonie (ikona klawiatury) nowa zakładka „Wiadomości” – piszesz na numery i adresy SIP przez swojego operatora i odbierasz wiadomości, gdy Rozmowy są otwarte. Historia zostaje tylko na telefonie."
+  "releaseNotes": "Nowość: przelogowanie PIN-em. Przy „Przeloguj na inne konto” ustaw PIN, a na konto wrócisz z listy ostatnich kont, wpisując tylko PIN zamiast hasła. Hasło zostaje zaszyfrowane tylko na tym telefonie."
 }

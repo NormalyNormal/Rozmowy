@@ -12,6 +12,7 @@
 		198BDBFB1C544A2FC67BDA91 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3B2DCA2436586305F935EF70 /* Assets.xcassets */; };
 		1A8710DA8355185A6C7262FE /* RozmowyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB31CC4C962493B718E4924 /* RozmowyApp.swift */; };
 		3043AFC8CD103D0D0ED2F824 /* Kids.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F04F3E55EC68F0C2EF34AF /* Kids.swift */; };
+		325034C5CC9B7BC5E282B508 /* Pin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CAE2D9A124F0631C0C16F36 /* Pin.swift */; };
 		37278B8CDEABDCD342C2A6C8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A11DB82C6A8D8BCE31E9246 /* SettingsView.swift */; };
 		372DD1578C4E89C38D0B5452 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C0372B438B3049FF724A219 /* HomeView.swift */; };
 		4D59F88020DEF85557CEFD06 /* Social.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBB4A643D57C5FC890D64B4B /* Social.swift */; };
@@ -30,6 +31,7 @@
 
 /* Begin PBXFileReference section */
 		04DB2413324B6B4AA4A647BC /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		0CAE2D9A124F0631C0C16F36 /* Pin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pin.swift; sourceTree = "<group>"; };
 		0E1C25F9D175A5AB93F9CFBB /* linphonesw */ = {isa = PBXFileReference; lastKnownFileType = folder; name = linphonesw; path = Vendor/linphonesw; sourceTree = SOURCE_ROOT; };
 		239AC1C7F3AAFE3E0394D82F /* Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
 		24F04F3E55EC68F0C2EF34AF /* Kids.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Kids.swift; sourceTree = "<group>"; };
@@ -83,6 +85,7 @@
 				8C0372B438B3049FF724A219 /* HomeView.swift */,
 				24F04F3E55EC68F0C2EF34AF /* Kids.swift */,
 				04DB2413324B6B4AA4A647BC /* LoginView.swift */,
+				0CAE2D9A124F0631C0C16F36 /* Pin.swift */,
 				DFB31CC4C962493B718E4924 /* RozmowyApp.swift */,
 				50B8BD39C28F0CEA6074E0E4 /* School.swift */,
 				A8A11762E031973B54AE052B /* Session.swift */,
@@ -197,6 +200,7 @@
 				372DD1578C4E89C38D0B5452 /* HomeView.swift in Sources */,
 				3043AFC8CD103D0D0ED2F824 /* Kids.swift in Sources */,
 				EB9AB222FDEC0CA13CDBE27F /* LoginView.swift in Sources */,
+				325034C5CC9B7BC5E282B508 /* Pin.swift in Sources */,
 				1A8710DA8355185A6C7262FE /* RozmowyApp.swift in Sources */,
 				D23BC11F674BD94AF3CBD17A /* School.swift in Sources */,
 				F95A7F84125D948DEEB84C79 /* Session.swift in Sources */,

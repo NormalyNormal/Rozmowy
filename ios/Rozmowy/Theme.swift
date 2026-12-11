@@ -33,7 +33,7 @@ struct RField: View {
 
     var body: some View {
         Group {
-            if secure { SecureField(title, text: $text) } else { TextField(title, text: $text).keyboardType(keyboard) }
+            if secure { SecureField(title, text: $text).keyboardType(keyboard) } else { TextField(title, text: $text).keyboardType(keyboard) }
         }
         .textInputAutocapitalization(keyboard == .default ? .sentences : .never)
         .autocorrectionDisabled(keyboard != .default)

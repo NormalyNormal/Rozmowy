@@ -17,6 +17,7 @@ struct LoginView: View {
     @State private var message = ""
     @State private var recent = RecentAccounts.list
     @State private var kidSignup = false
+    @State private var pinAccount: String?
 
     var body: some View {
         ScrollView {
@@ -30,18 +31,24 @@ struct LoginView: View {
                     ForEach(recent, id: \.self) { account in
                         HStack {
                             Button {
+                                if PinVault.has(account) { message = ""; pinAccount = account; return }
                                 if let (login, school) = RecentAccounts.schoolParts(account) {
                                     code = school; email = login; mode = .school
                                 } else { email = account }
                                 password = ""; message = ""
                             } label: {
-                                Text(RecentAccounts.label(account)).foregroundStyle(Theme.soft).frame(maxWidth: .infinity, alignment: .leading)
+                                HStack {
+                                    Text(RecentAccounts.label(account)).foregroundStyle(Theme.soft).frame(maxWidth: .infinity, alignment: .leading)
+                                    if PinVault.has(account) {
+                                        Label("PIN", systemImage: "lock.fill").font(.caption.bold()).foregroundStyle(Theme.lime)
+                                    }
+                                }
                             }
-                            Button { RecentAccounts.remove(account); recent = RecentAccounts.list } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted) }
+                            Button { RecentAccounts.remove(account); PinVault.remove(account); recent = RecentAccounts.list } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted) }
                         }
                         .padding(12).background(email == account ? Theme.panel2 : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    Text("Wybierz konto i wpisz hasło albo zaloguj się na inne.").font(.caption).foregroundStyle(Theme.muted).padding(.bottom, 6)
+                    Text("Wybierz konto i wpisz hasło (albo PIN 🔒) lub zaloguj się na inne.").font(.caption).foregroundStyle(Theme.muted).padding(.bottom, 6)
                 }
 
                 if mode == .register {
@@ -106,6 +113,16 @@ struct LoginView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $kidSignup) { KidSignupView() }
+        .sheet(isPresented: Binding(get: { pinAccount != nil }, set: { if !$0 { pinAccount = nil; recent = RecentAccounts.list } })) {
+            if let account = pinAccount {
+                PinLoginSheet(email: account) {
+                    // Logowanie hasłem zamiast PIN-u.
+                    if let (login, school) = RecentAccounts.schoolParts(account) { code = school; email = login; mode = .school }
+                    else { email = account }
+                    password = ""
+                }
+            }
+        }
     }
 
     private var title: String {

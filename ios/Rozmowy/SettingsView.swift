@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var confirmSwitch = false
+    @State private var settingPin = false
 
     private var profile: Profile? { session.profile }
     private var isKid: Bool { profile?.kid == true }
@@ -75,7 +76,9 @@ struct SettingsView: View {
                         Label("Przeloguj na inne konto", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(Theme.lime)
                     }
                 } header: { header("Konto") } footer: {
-                    Text("Wylogujesz się z tego konta. Przy logowaniu wybierzesz je z listy ostatnich kont – hasło trzeba wpisać ponownie.")
+                    Text(PinVault.has(email)
+                         ? "Wylogujesz się z tego konta. Wrócisz na nie z listy ostatnich kont, wpisując PIN."
+                         : "Wylogujesz się z tego konta. Przy logowaniu wybierzesz je z listy ostatnich kont – możesz ustawić PIN, żeby nie wpisywać hasła.")
                 }
                 .listRowBackground(Theme.panel)
 
@@ -191,7 +194,18 @@ struct SettingsView: View {
             Text("Urządzenie „\(device.name)” uzyska dostęp do Twoich rozmów przez 30 dni. Możesz je w każdej chwili wylogować w Ustawieniach.")
         }
         .confirmationDialog("Przelogować na inne konto?", isPresented: $confirmSwitch, titleVisibility: .visible) {
-            Button("Przeloguj", role: .destructive) { dismiss(); session.signOut() }
+            if !email.isEmpty && !PinVault.has(email) {
+                Button("Ustaw PIN i przeloguj") { settingPin = true }
+            }
+            if PinVault.has(email) {
+                Button("Usuń PIN tego konta", role: .destructive) { PinVault.remove(email) }
+            }
+            Button(PinVault.has(email) ? "Przeloguj (wrócisz PIN-em)" : "Przeloguj bez PIN-u", role: .destructive) { dismiss(); session.signOut() }
+        } message: {
+            Text("Z PIN-em wrócisz na to konto bez wpisywania hasła.")
+        }
+        .sheet(isPresented: $settingPin) {
+            SetPinSheet(email: email) { dismiss(); session.signOut() }
         }
         .onAppear(perform: listen)
         .onDisappear { listener?.remove(); listener = nil }

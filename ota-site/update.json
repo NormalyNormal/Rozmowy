@@ -1,6 +1,6 @@
 {
-  "versionCode": 19,
-  "versionName": "1.15",
+  "versionCode": 20,
+  "versionName": "1.15.1",
   "packageUrl": "https://rozmowy-android.web.app/Rozmowy-update.zip",
-  "releaseNotes": "Nowość: przelogowanie PIN-em. Przy „Przeloguj na inne konto” ustaw PIN, a na konto wrócisz z listy ostatnich kont, wpisując tylko PIN zamiast hasła. Hasło zostaje zaszyfrowane tylko na tym telefonie."
+  "releaseNotes": "Poprawka: na klawiaturze SIP przytrzymanie zera wpisuje „+”, jak w zwykłym telefonie (np. do numerów +48…)."
 }

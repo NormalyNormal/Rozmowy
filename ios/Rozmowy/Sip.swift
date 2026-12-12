@@ -422,7 +422,7 @@ struct SipDialerView: View {
             }
         }
         if !message.isEmpty { Text(message).font(.caption).foregroundStyle(Theme.error) }
-        DialPad(onPlus: { if number.hasSuffix("0") { number.removeLast() }; number += "+" }) { number.append($0) }
+        DialPad(onPlus: { number += "+" }) { number.append($0) }
         HStack(spacing: 40) {
             callButton("phone.fill", "Zadzwoń", Theme.lime) {
                 requestMic { ok in message = ok ? (phone.dial(number) ?? "") : "Zezwól na mikrofon w Ustawieniach iPhone'a." }
@@ -488,15 +488,25 @@ private struct DialPad: View {
             ForEach(rows, id: \.self) { row in
                 HStack(spacing: 20) {
                     ForEach(Array(row), id: \.self) { digit in
-                        Button { onDigit(digit) } label: {
-                            VStack(spacing: 0) {
-                                Text(String(digit)).font(.system(size: 28)).foregroundStyle(Theme.soft)
-                                if digit == "0", onPlus != nil { Text("+").font(.caption2).foregroundStyle(Theme.muted) }
-                            }
-                            .frame(width: 72, height: 72).background(Theme.panel2, in: Circle())
+                        // Przytrzymanie zera wstawia „+” (jak w zwykłym telefonie); mały „+” to tylko podpis.
+                        let plus = digit == "0" ? onPlus : nil
+                        VStack(spacing: 0) {
+                            Text(String(digit)).font(.system(size: 28)).foregroundStyle(Theme.soft)
+                            if plus != nil { Text("+").font(.caption2).foregroundStyle(Theme.muted) }
                         }
-                        .simultaneousGesture(LongPressGesture().onEnded { _ in if digit == "0" { onPlus?() } })
+                        .frame(width: 72, height: 72).background(Theme.panel2, in: Circle())
+                        .contentShape(Circle())
+                        .onTapGesture { onDigit(digit) }
+                        .onLongPressGesture(minimumDuration: 0.5) {
+                            guard let plus else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            plus()
+                        }
+                        .accessibilityElement(children: .ignore)
                         .accessibilityLabel(String(digit))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onDigit(digit) }
+                        .accessibilityAction(named: "Wstaw plus") { plus?() }
                     }
                 }
             }

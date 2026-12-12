@@ -8,7 +8,12 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -492,19 +497,27 @@ fun SipDialerScreen(onBack: () -> Unit, onOpenSettings: () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun DialPad(onLongZero: (() -> Unit)? = null, onDigit: (Char) -> Unit) {
+    val haptics = LocalHapticFeedback.current
     val rows = listOf("123", "456", "789", "*0#")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 row.forEach { digit ->
-                    Surface(onClick = { onDigit(digit) }, shape = CircleShape, color = SPanel2, modifier = Modifier.size(70.dp)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Text(digit.toString(), color = SSoft, fontSize = 26.sp)
-                            if (digit == '0' && onLongZero != null) TextButton(onClick = onLongZero, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(16.dp)) {
-                                Text("+", color = SMuted, fontSize = 12.sp)
-                            }
-                        }
+                    // Przytrzymanie zera wstawia „+” (jak w zwykłym telefonie); mały „+” to tylko podpis.
+                    val plus = if (digit == '0') onLongZero else null
+                    Column(
+                        Modifier.size(70.dp).clip(CircleShape).background(SPanel2)
+                            .combinedClickable(
+                                onClick = { onDigit(digit) },
+                                onLongClick = plus?.let { action -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); action() } },
+                                onLongClickLabel = if (plus != null) "Wstaw plus" else null
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(digit.toString(), color = SSoft, fontSize = 26.sp)
+                        if (plus != null) Text("+", color = SMuted, fontSize = 12.sp)
                     }
                 }
             }
